@@ -407,6 +407,18 @@ impl MapGrid {
         grid
     }
 
+    /// Builds land and water areas for a map that came without `TOP1`/`TOPW` (ACR's generated
+    /// random maps, [`crate::areas`]). Maps that have them keep theirs.
+    pub fn add_missing_areas(&mut self) {
+        let side = 512 << self.shift;
+        if self.land_areas.is_none() {
+            self.land_areas = crate::areas::build(&self.land, side);
+        }
+        if self.water_areas.is_none() {
+            self.water_areas = crate::areas::build(&self.water, side);
+        }
+    }
+
     /// A flat land map without areas, with the engine's border locks (for tests and tools).
     pub fn open(shift: u8) -> Self {
         let side = 512 << shift;

@@ -411,6 +411,10 @@ impl InGame {
         }
         let (mut world, report) = World::from_map(map, &data.shapes, Arc::new(data.catalog), Arc::new(data.formations));
         world.rules = self.setup.rules;
+        // ACR's generated random maps have no area tables; the computer players need them.
+        if matches!(self.setup.kind, crate::ui::GameKind::RandomMap(_)) {
+            std::sync::Arc::make_mut(&mut world.map).add_missing_areas();
+        }
         log::info!("world: {} units, {} map objects, {report:?}", world.units.len(), world.objects.len());
         let catalog = &world.catalog;
         self.objects.set_names((0..catalog.len()).map(|i| {

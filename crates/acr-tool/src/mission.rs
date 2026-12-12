@@ -55,6 +55,9 @@ fn resolve(vfs: &mut Vfs, what: &str) -> Result<MissionFiles> {
             texts: Some(m.description.clone()),
         });
     }
+    if norm.starts_with("RN") && !vfs.contains(what) {
+        return Ok(MissionFiles { map: what.to_owned(), script: None, texts: None });
+    }
     if norm.ends_with(".M3D") {
         let m3d = M3dMap::parse(&vfs.read(what)?)?;
         let script = m3d.mission_dll.filter(|s| !s.is_empty());
@@ -97,8 +100,18 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         files.texts.as_deref().unwrap_or("-")
     );
     let data = crate::sim::load_sim_data(&mut vfs);
-    let m3d = M3dMap::parse(&vfs.read(&files.map)?)?;
+    // A random map name (`RN1 <seed> <menu> <nations> <options>`) is generated, not read.
+    let m3d = match acr_mapgen::Settings::from_name(&files.map).filter(|_| files.map.starts_with("RN")) {
+        Some(s) if !vfs.contains(&files.map) => {
+            acr_mapgen::generate(&s, &mut |p: &str| vfs.read(p).ok()).map_err(|e| format!("{e:?}"))?.map
+        }
+        _ => M3dMap::parse(&vfs.read(&files.map)?)?,
+    };
     let (mut world, report) = World::from_map(&m3d, &data.shapes, Arc::new(data.catalog), Arc::new(data.formations));
+    if m3d.land_areas.is_none() && files.map.starts_with("RN") {
+        // Generated random maps get their areas like in the game.
+        std::sync::Arc::make_mut(&mut world.map).add_missing_areas();
+    }
     if !report.unknown_types.is_empty() {
         println!("  {} unknown unit types", report.unknown_types.len());
     }
