@@ -13,7 +13,7 @@ use crate::{Command, Result};
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "mission-run",
-        usage: "<game-dir> <mission-id|map.m3d|script.dll> [--ticks N] [--trace] [--ai] [--dip] [--dip-click TICK] [--units] [--land N]   \
+        usage: "<game-dir> <mission-id|map.m3d|script.dll|\"RN1 ...\" random map name> [--ticks N] [--trace] [--ai] [--dip] [--dip-click TICK] [--units] [--land N]   \
                 (run a mission with its script headless, print the event log)",
         run: |a| match a {
             [dir, mission, rest @ ..] => mission_run(Path::new(dir), mission, rest),
@@ -88,8 +88,16 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
             _ => return Err(crate::WRONG_ARGS.into()),
         }
     }
-    let mut vfs = Vfs::open_game_dir(dir)?;
-    let files = resolve(&mut vfs, what)?;
+    let mut vfs = crate::open_vfs(dir)?;
+    // A random map name (`RN1 21A6 323454 000000I1 5002012`) generates the map first.
+    let generated = match acr_mapgen::Settings::from_name(what) {
+        Some(s) if !vfs.contains(what) => Some(acr_mapgen::generate(&s, &mut |p: &str| vfs.read(p).ok())?.map),
+        _ => None,
+    };
+    let files = match &generated {
+        Some(_) => MissionFiles { map: what.to_owned(), script: None, texts: None },
+        None => resolve(&mut vfs, what)?,
+    };
     println!(
         "map {}  script {}  texts {}",
         files.map,
@@ -97,7 +105,10 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         files.texts.as_deref().unwrap_or("-")
     );
     let data = crate::sim::load_sim_data(&mut vfs);
-    let m3d = M3dMap::parse(&vfs.read(&files.map)?)?;
+    let m3d = match generated {
+        Some(m) => m,
+        None => M3dMap::parse(&vfs.read(&files.map)?)?,
+    };
     let (mut world, report) = World::from_map(&m3d, &data.shapes, Arc::new(data.catalog), Arc::new(data.formations));
     if !report.unknown_types.is_empty() {
         println!("  {} unknown unit types", report.unknown_types.len());

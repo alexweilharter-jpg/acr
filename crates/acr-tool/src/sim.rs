@@ -81,7 +81,7 @@ pub fn sim_check(dir: &Path, map: &str, rest: &[&str]) -> Result<()> {
         [t] => t.parse()?,
         _ => return Err("expected an optional tick count".into()),
     };
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     let data = load_sim_data(&mut vfs);
     let catalog = Arc::new(data.catalog);
     let formations = Arc::new(data.formations);

@@ -125,6 +125,86 @@ impl NationRecipe {
     pub fn rename(&self, bytes: &[u8]) -> Vec<u8> {
         replace_ci(bytes, self.old_suffix().as_bytes(), self.new_suffix().as_bytes())
     }
+
+    /// New ids for the template's upgrades that carry no `(TEMPLATE)` suffix: upgrade ids
+    /// are one namespace for all nations (`find_upgrade` takes the first), and Fight Back's
+    /// nations name theirs `CEN76HO`, `CEN50HOA`. The last occurrence of the template's
+    /// letters becomes the new suffix, keeping the length.
+    pub fn upgrade_renames(&self, template_nds: &[u8]) -> Vec<(String, String)> {
+        let def = crate::NationDef::parse(template_nds);
+        let mut out: Vec<(String, String)> = Vec::new();
+        for u in &def.upgrades {
+            if u.id.to_ascii_uppercase().contains(&self.old_suffix()) || out.iter().any(|(o, _)| *o == u.id) {
+                continue;
+            }
+            if let Some(p) = u.id.to_ascii_uppercase().rfind(&self.template) {
+                let mut new = u.id.clone();
+                new.replace_range(p..p + 2, &self.suffix);
+                out.push((u.id.clone(), new));
+            }
+        }
+        out
+    }
+}
+
+/// The template's nation file for the new nation: suffixes and upgrade ids renamed. The
+/// header line of an upgrade (`ID ICON #POSITION x y #LEVEL n HINT #COST ...`) keeps its
+/// icon and hint: they are keys into `ICONLIST.TXT` and the texts, shared with the template.
+fn rename_nds(r: &NationRecipe, data: &[u8], upgrades: &[(String, String)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut in_upgrades = false;
+    for line in split_lines(data) {
+        let t = line.trim_ascii();
+        if t.starts_with(b"[") {
+            in_upgrades = t.eq_ignore_ascii_case(b"[UPGRADE]");
+        } else if in_upgrades && line.first().is_some_and(|b| b.is_ascii_alphanumeric()) {
+            let id_len = line.iter().position(|b| b.is_ascii_whitespace()).unwrap_or(line.len());
+            out.extend_from_slice(&replace_tokens(&r.rename(&line[..id_len]), upgrades));
+            out.extend_from_slice(&line[id_len..]);
+            continue;
+        }
+        out.extend_from_slice(&replace_tokens(&r.rename(line), upgrades));
+    }
+    out
+}
+
+/// Replaces whole whitespace-delimited tokens of a text file.
+fn replace_tokens(data: &[u8], map: &[(String, String)]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len());
+    let mut i = 0;
+    while i < data.len() {
+        if data[i].is_ascii_whitespace() {
+            out.push(data[i]);
+            i += 1;
+            continue;
+        }
+        let end = data[i..].iter().position(|b| b.is_ascii_whitespace()).map_or(data.len(), |p| i + p);
+        let token = &data[i..end];
+        match map.iter().find(|(o, _)| o.as_bytes() == token) {
+            Some((_, n)) => out.extend_from_slice(n.as_bytes()),
+            None => out.extend_from_slice(token),
+        }
+        i = end;
+    }
+    out
+}
+
+/// Replaces NUL-terminated strings of a binary that equal an old id (same lengths).
+fn replace_c_strings(data: &mut [u8], map: &[(String, String)]) {
+    for (old, new) in map {
+        if old.len() != new.len() {
+            continue;
+        }
+        let pat = old.as_bytes();
+        let mut i = 1;
+        while i + pat.len() < data.len() {
+            if data[i - 1] == 0 && data[i + pat.len()] == 0 && &data[i..i + pat.len()] == pat {
+                data[i..i + pat.len()].copy_from_slice(new.as_bytes());
+                i += pat.len();
+            }
+            i += 1;
+        }
+    }
 }
 
 /// Replaces `from` (ASCII case-insensitive) by `to`.
@@ -237,7 +317,9 @@ pub fn edit_nation_list(r: &NationRecipe, data: &[u8]) -> Result<(Vec<u8>, Strin
     Ok((out, t.id.clone(), t.file.clone()))
 }
 
-/// `TEXT\NATIONS.TXT` with the menu entry inserted before `#NEUTRAL` (or appended).
+/// `TEXT\NATIONS.TXT` with the menu entry appended to the nation block (the lines before
+/// the first empty line; Fight Back lists its nations after `#NEUTRAL` there, and the menu
+/// shows the entries that have an `AI\AI.DAT` row).
 pub fn edit_menu(r: &NationRecipe, data: &[u8]) -> Vec<u8> {
     let eol = line_end(data);
     let mut entry = format!("#{} ", r.id).into_bytes();
@@ -245,11 +327,14 @@ pub fn edit_menu(r: &NationRecipe, data: &[u8]) -> Vec<u8> {
     entry.extend_from_slice(eol);
     let mut out = Vec::with_capacity(data.len() + entry.len());
     let mut done = false;
+    let mut seen = false;
     for l in split_lines(data) {
-        if !done && l.trim_ascii_start().starts_with(b"#NEUTRAL") {
+        let blank = l.trim_ascii().is_empty();
+        if !done && seen && blank {
             out.extend_from_slice(&entry);
             done = true;
         }
+        seen |= !blank;
         out.extend_from_slice(l);
     }
     if !done {
@@ -297,13 +382,24 @@ pub fn edit_ai_dat(r: &NationRecipe, data: &[u8]) -> Result<(Vec<u8>, String), E
     let mut out = Vec::with_capacity(data.len() + row.len());
     for (k, l) in lines.iter().enumerate() {
         if k == head {
-            let indent = l.len() - l.trim_ascii_start().len();
-            out.extend_from_slice(&l[..indent]);
-            out.extend_from_slice((n + 1).to_string().as_bytes());
-            // Keep anything after the count on the header line.
-            let rest = &l.trim_ascii_start()[words(l)[0].len()..];
-            out.extend_from_slice(rest);
-            if !rest.ends_with(b"\n") {
+            // Fight Back's header is `17 17`: both numbers count the rows.
+            let mut k = 0;
+            while k < l.len() {
+                let len = l[k..].iter().position(|b| !b.is_ascii_digit()).unwrap_or(l.len() - k);
+                if len > 0 {
+                    let digits = &l[k..k + len];
+                    if int(digits) == Some(n) {
+                        out.extend_from_slice((n + 1).to_string().as_bytes());
+                    } else {
+                        out.extend_from_slice(digits);
+                    }
+                    k += len;
+                } else {
+                    out.push(l[k]);
+                    k += 1;
+                }
+            }
+            if !l.ends_with(b"\n") {
                 out.extend_from_slice(eol);
             }
         } else {
@@ -347,7 +443,8 @@ pub fn derive(r: &NationRecipe, vfs: &mut Vfs) -> Result<Vec<(String, Vec<u8>)>,
     let (lst, template_id, template_file) = edit_nation_list(r, &read(vfs, "NATIONS.LST")?)?;
     files.push(("NATIONS.LST".to_owned(), lst));
     let nds = read(vfs, &template_file)?;
-    files.push((format!("{}.NDS", r.id), r.rename(&nds)));
+    let upgrades = r.upgrade_renames(&nds);
+    files.push((format!("{}.NDS", r.id), rename_nds(r, &nds, &upgrades)));
 
     if let Ok(menu) = vfs.read("TEXT\\NATIONS.TXT") {
         files.push(("TEXT\\NATIONS.TXT".to_owned(), edit_menu(r, &menu)));
@@ -383,7 +480,9 @@ pub fn derive(r: &NationRecipe, vfs: &mut Vfs) -> Result<Vec<(String, Vec<u8>)>,
         && let Ok(dll) = vfs.read(&dll_path)
     {
         let path = format!("AI\\{}.dll", r.name);
-        files.push((path.clone(), r.rename(&dll)));
+        let mut dll = r.rename(&dll);
+        replace_c_strings(&mut dll, &upgrades);
+        files.push((path.clone(), dll));
         text.extend_from_slice(format!("{}.0 {path}\r\n", r.id).as_bytes());
     }
     if !text.is_empty() {
@@ -450,19 +549,36 @@ mod tests {
     }
 
     #[test]
-    fn inserts_the_menu_entry_before_neutral() {
-        let out = edit_menu(&sweden(), b"#MAY Maya\r\n#HOLAND Holland\r\n#NEUTRAL Neutral\r\n");
-        assert_eq!(out, b"#MAY Maya\r\n#HOLAND Holland\r\n#SWEDEN Schweden\r\n#NEUTRAL Neutral\r\n");
+    fn appends_the_menu_entry_to_the_nation_block() {
+        let out = edit_menu(&sweden(), b"#MAY Maya\r\n#NEUTRAL Neutral\r\n#HOLAND Holland\r\n\r\n#SOSNI Pine\r\n");
+        assert_eq!(out, b"#MAY Maya\r\n#NEUTRAL Neutral\r\n#HOLAND Holland\r\n#SWEDEN Schweden\r\n\r\n#SOSNI Pine\r\n");
+        assert_eq!(edit_menu(&sweden(), b"#MAY Maya"), b"#MAY Maya\n#SWEDEN Schweden\n");
+    }
+
+    #[test]
+    fn renames_upgrades_without_suffix() {
+        let nds = b"[UPGRADE]\r\nCEN76HO CEN76MA #POSITION 2 2 #LEVEL 2 CEN76SP #COST 1 GOLD 25 #TIME 200\r\n\tSPEED ShpParom(HO) +10%\r\n\
+EngMus(HO)ATTACK x #POSITION 1 1 #LEVEL 1 x #COST 1 GOLD 1 #TIME 1\r\n\tSPEED EngMus(HO) +1%\r\n[UPGRADEPLACE]\r\nCEN76HO\r\n";
+        let r = sweden();
+        let map = r.upgrade_renames(nds);
+        assert_eq!(map, [("CEN76HO".to_owned(), "CEN76SW".to_owned())]);
+        let out = String::from_utf8(rename_nds(&r, nds, &map)).unwrap();
+        assert!(out.contains("\r\nCEN76SW CEN76MA") && out.ends_with("[UPGRADEPLACE]\r\nCEN76SW\r\n"));
+        assert!(out.contains("\r\nEngMus(SW)ATTACK x #POSITION") && out.contains("SPEED EngMus(SW) +1%"));
+        assert!(out.contains("SPEED ShpParom(SW)"));
+        let mut dll = b"\0CEN76HO\0xCEN76HO\0".to_vec();
+        replace_c_strings(&mut dll, &map);
+        assert_eq!(dll, b"\0CEN76SW\0xCEN76HO\0");
     }
 
     #[test]
     fn copies_the_ai_dat_row_and_start_units() {
-        let dat = b"2\r\nENGLAND 1 EngKre(EN) x\r\nHOLAND 1 EngKre(HO) x\r\n// end\r\n";
+        let dat = b"2 2\r\nENGLAND 1 EngKre(EN) x\r\nHOLAND 1 EngKre(HO) x\r\n// end\r\n";
         let (out, peasant) = edit_ai_dat(&sweden(), dat).unwrap();
         assert_eq!(peasant, "EngKre(HO)");
         assert_eq!(
             String::from_utf8(out).unwrap(),
-            "3\r\nENGLAND 1 EngKre(EN) x\r\nHOLAND 1 EngKre(HO) x\r\nSWEDEN 1 EngKre(SW) x\r\n// end\r\n"
+            "3 3\r\nENGLAND 1 EngKre(EN) x\r\nHOLAND 1 EngKre(HO) x\r\nSWEDEN 1 EngKre(SW) x\r\n// end\r\n"
         );
         let start = b"#EngKre(EN)\r\n0 0 0 0 0 0\r\n#EngKre(HO)\r\n1 2 3 4 5 6\r\n1\r\nEngKre(HO) a\r\n0 0\r\na\r\n";
         let out = edit_start_units(&sweden(), start, "EngKre(HO)").unwrap();

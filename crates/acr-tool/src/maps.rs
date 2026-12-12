@@ -76,7 +76,7 @@ fn list_len(vfs: &mut Vfs, path: &str) -> Result<usize> {
 
 /// Parses every map and cross-checks the decoded objects against the game data.
 fn m3d_check(dir: &Path, filter: Option<&str>) -> Result<()> {
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     let ids = unit_ids(&mut vfs)?;
     let lists = [
         (SpriteGroup::Trees, "TREELIST.LST"),
@@ -194,7 +194,7 @@ fn grid_image<T: Copy>(grid: &Grid<T>, color: impl Fn(T) -> [u8; 3]) -> Image {
 
 /// Renders one decoded layer; `terrain` is a shaded texture map with objects on top.
 fn m3d_png(dir: &Path, path: &str, out: &Path, layer: &str) -> Result<()> {
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     let map = M3dMap::parse(&vfs.read(path)?)?;
     let image = render_layer(&mut vfs, &map, path, layer)?;
     crate::write_png(out, &image)?;

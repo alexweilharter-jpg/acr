@@ -92,3 +92,15 @@ pub fn write_png(path: &Path, image: &Image) -> Result<()> {
     encoder.write_header()?.write_image_data(&image.rgba)?;
     Ok(())
 }
+
+/// The game's files as the game sees them: the installation plus the nations of ACR's
+/// built-in recipes (`acr_formats::nation_recipe`); `ACR_NO_NATIONS=1` leaves them out.
+pub(crate) fn open_vfs(dir: &Path) -> io::Result<acr_formats::Vfs> {
+    let mut vfs = acr_formats::Vfs::open_game_dir(dir)?;
+    if std::env::var_os("ACR_NO_NATIONS").is_none() {
+        for problem in vfs.mount_built_in_nations() {
+            eprintln!("{problem}");
+        }
+    }
+    Ok(vfs)
+}

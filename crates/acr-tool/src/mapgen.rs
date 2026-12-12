@@ -75,7 +75,7 @@ fn mapgen(dir: &Path, args: &[&str], out: &Path) -> Result<()> {
             s.nations[slot] = Some(*n);
         }
     }
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     let started = std::time::Instant::now();
     let g = generate(&s, &mut source(&mut vfs))?;
     eprintln!(
@@ -99,7 +99,7 @@ fn same<T: PartialEq>(a: &[T], b: &[T]) -> f64 {
 }
 
 fn check(dir: &Path) -> Result<()> {
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     let names: Vec<String> = vfs
         .list()
         .filter(|(p, _)| {

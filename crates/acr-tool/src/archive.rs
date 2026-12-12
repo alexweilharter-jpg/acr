@@ -35,7 +35,7 @@ pub const COMMANDS: &[Command] = &[
 ];
 
 fn list(dir: &Path, filter: Option<&str>) -> Result<()> {
-    let vfs = Vfs::open_game_dir(dir)?;
+    let vfs = crate::open_vfs(dir)?;
     let mut out = io::stdout().lock();
     for (path, source) in vfs.list().filter(|(p, _)| crate::matches(p, filter)) {
         writeln!(out, "{path}\t{source}")?;
@@ -44,13 +44,13 @@ fn list(dir: &Path, filter: Option<&str>) -> Result<()> {
 }
 
 fn cat(dir: &Path, path: &str) -> Result<()> {
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     io::stdout().lock().write_all(&vfs.read(path)?)?;
     Ok(())
 }
 
 fn extract(dir: &Path, out: &Path, filter: Option<&str>) -> Result<()> {
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     let paths = archived_paths(&vfs, filter);
     for path in &paths {
         let target: PathBuf = out.join(path.replace('\\', std::path::MAIN_SEPARATOR_STR));

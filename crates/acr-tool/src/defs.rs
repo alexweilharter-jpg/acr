@@ -109,7 +109,7 @@ fn name_set(vfs: &mut Vfs, path: &str) -> BTreeSet<String> {
 }
 
 pub fn defs_check(dir: &Path, show_keywords: bool, all: bool) -> Result<()> {
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     let mut out = io::stdout().lock();
     let mut issues = Tally::default();
     let mut refs = Tally::default();
@@ -345,7 +345,7 @@ fn check_upgrade(refs: &mut Tally, path: &str, u: &Upgrade, known: &dyn Fn(&str)
 
 /// Pretty-prints one unit or building definition with its resolved sprite packs.
 pub fn unit(dir: &Path, name: &str) -> Result<()> {
-    let mut vfs = Vfs::open_game_dir(dir)?;
+    let mut vfs = crate::open_vfs(dir)?;
     let name = name.trim_end_matches(".MD").trim_end_matches(".md");
     let (file, def) = find_unit(&mut vfs, name)?;
     let mut out = io::stdout().lock();
