@@ -62,7 +62,13 @@ impl HudData {
     pub const NRES: &'static str = "NRES.DAT";
 
     pub fn parse(icon_list: &[u8], nres: &[u8]) -> Self {
-        let icons = acr_formats::defs::name_list(icon_list)
+        // Every line is a frame, also one starting with `/` (Fight Back's `/CEN50SPA`): the
+        // comment rule of the definition files would drop it and shift every later icon
+        // (the English and Russian units) by one frame.
+        let icons = String::from_utf8_lossy(icon_list)
+            .lines()
+            .filter_map(|l| l.split_whitespace().next())
+            .collect::<Vec<_>>()
             .into_iter()
             .enumerate()
             .map(|(i, n)| (n.to_ascii_uppercase(), i))
@@ -184,6 +190,13 @@ GO&ATTACK 3 2 Go_With_Attack\r\nSTOP_ICON Cancel\r\n[ORDERICONS]\r\nLINE   8 0 F
         assert_eq!(d.switches["ZASEV"], SwitchIcon { frames: vec![152], slot: 1 }, "the engine's default");
         assert!(!d.switches.contains_key("FISHING"));
         assert_eq!((d.group_slot, d.ungroup_icon, d.dogroup_icon), (12, None, None), "the engine's default");
+    }
+
+    #[test]
+    fn every_icon_line_is_a_frame() {
+        // Fight Back's ICONLIST.TXT has `/CEN50SPA` in the middle: it still takes a frame.
+        let d = HudData::parse(b"Page1\r\n/CEN50SPA\r\nU_EngB17\r\n", b"");
+        assert_eq!((d.icon("Page1"), d.icon("U_EngB17")), (Some(0), Some(2)));
     }
 
     #[test]
