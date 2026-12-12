@@ -64,9 +64,31 @@ fn palette_color(index: u32) -> vec3<f32> {
     return textureLoad(palette, vec2<i32>(i32(index & 255u), 0), 0).rgb;
 }
 
+// Sharp bilinear: drawn larger or smaller than 1:1 (the window's scale, the zoom), the four
+// texels around the pixel are blended only across a band one screen pixel wide at each texel
+// edge, so pixels keep their crisp look without the uneven widths and jagged edges of a plain
+// nearest lookup at fractional scales. At 1:1 on the texel grid this is the nearest lookup.
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let l = layer_color(in);
+    let w = max(fwidth(in.local), vec2<f32>(1e-4, 1e-4));
+    let scale = 1.0 / w;
+    let p = in.local - vec2<f32>(0.5, 0.5);
+    let i = floor(p);
+    let f = clamp((fract(p) - vec2<f32>(0.5, 0.5)) * scale + vec2<f32>(0.5, 0.5), vec2<f32>(0.0), vec2<f32>(1.0));
+    let a = layer_color(in, i);
+    let b = layer_color(in, i + vec2<f32>(1.0, 0.0));
+    let c0 = layer_color(in, i + vec2<f32>(0.0, 1.0));
+    let d = layer_color(in, i + vec2<f32>(1.0, 1.0));
+    // Blend premultiplied, so transparent texels do not darken the edge.
+    let pa = vec4<f32>(a.rgb * a.a, a.a);
+    let pb = vec4<f32>(b.rgb * b.a, b.a);
+    let pc = vec4<f32>(c0.rgb * c0.a, c0.a);
+    let pd = vec4<f32>(d.rgb * d.a, d.a);
+    let m = mix(mix(pa, pb, f.x), mix(pc, pd, f.x), f.y);
+    if (m.a < 0.02) {
+        discard;
+    }
+    let l = vec4<f32>(m.rgb / m.a, m.a);
     let c = vec4<f32>(l.rgb * (1.0 - in.fog), l.a);
     if ((in.kind & TRANSPARENT) != 0u) {
         return vec4<f32>(c.rgb, c.a * 0.5);
@@ -74,11 +96,13 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     return c;
 }
 
-fn layer_color(in: VsOut) -> vec4<f32> {
-    let texel = in.src.xy + min(vec2<u32>(in.local), in.src.zw - vec2<u32>(1u, 1u));
+// The colour of texel `at` of the layer (clamped to the layer), alpha 0 where it is empty.
+fn layer_color(in: VsOut, at: vec2<f32>) -> vec4<f32> {
+    let hi = vec2<f32>(in.src.zw) - vec2<f32>(1.0, 1.0);
+    let texel = in.src.xy + vec2<u32>(clamp(at, vec2<f32>(0.0), hi));
     let t = textureLoad(page, vec2<i32>(texel), 0);
     if (t.g == 0u) {
-        discard;
+        return vec4<f32>(0.0);
     }
     let v = t.r;
     switch in.kind & 255u {
