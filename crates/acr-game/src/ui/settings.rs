@@ -283,8 +283,8 @@ pub enum Gore {
 /// panning (docs/controls.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Controls {
-    #[default]
     Original,
+    #[default]
     Modern,
 }
 
@@ -312,7 +312,8 @@ impl Default for Settings {
             resolution: 1,
             record: false,
             record_file: Vec::new(),
-            controls: Controls::Original,
+            // Alex's fork: the modern scheme (wheel zoom, W/A/S/D) is the default.
+            controls: Controls::Modern,
             edge_scroll: true,
             models: Models::Off,
             camera: CameraMode::Fixed,
@@ -724,8 +725,9 @@ decay_stain=on"
             .decay_stain()
         );
         assert!(!Settings::decode("decay_stain=off").decay_stain());
-        // The group-move rule follows the controls unless set.
-        assert!(!Settings::decode("").group_move());
+        // The group-move rule follows the controls unless set (modern by default in this fork).
+        assert!(Settings::decode("").group_move());
+        assert!(!Settings::decode("controls=original").group_move());
         assert!(Settings::decode("controls=modern").group_move());
         assert!(
             !Settings::decode(
@@ -781,7 +783,7 @@ group_move=off"
     #[test]
     fn control_choices() {
         let mut s = Settings::default();
-        assert_eq!(s.control_choice(), 0);
+        assert_eq!(s.control_choice(), 1);
         for i in 0..CONTROL_CHOICES.len() {
             s.set_control_choice(i);
             assert_eq!(s.control_choice(), i);

@@ -2,8 +2,8 @@
 
 ACR has two in-game control schemes:
 
-- **Original** (the default): the keys and mouse of American Conquest 1.46, unchanged.
-- **Modern** (optional): wheel zoom, drag panning, W/A/S/D and a few conveniences on top of
+- **Original**: the keys and mouse of American Conquest 1.46, unchanged.
+- **Modern** (the default in this fork): wheel zoom, drag panning, W/A/S/D and a few conveniences on top of
   the original controls.
 
 Choose the scheme in the options, in the main menu or in the game menu: the combo box beside
