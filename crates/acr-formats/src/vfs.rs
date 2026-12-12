@@ -82,7 +82,13 @@ impl Vfs {
     /// Mounts the archives and loose files of an original installation directory.
     pub fn open_game_dir(dir: &Path) -> io::Result<Self> {
         let mut vfs = Self::new();
-        vfs.mount_archive_file(&dir.join("ALL.GSC"))?;
+        // GOG installs name it `All.GSC`; match the name case-insensitively so that
+        // case-sensitive file systems find it too.
+        let all = std::fs::read_dir(dir)?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ALL.GSC")))
+            .unwrap_or_else(|| dir.join("ALL.GSC"));
+        vfs.mount_archive_file(&all)?;
         let mut patches: Vec<PathBuf> = std::fs::read_dir(dir)?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("GS1")))

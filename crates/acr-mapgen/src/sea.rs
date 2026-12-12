@@ -22,8 +22,10 @@ const BRIGHT: u8 = 0x60;
 /// other ship types (`ShpParom`, `ShpLodka`) carry no guns.
 fn fleet(nation: &str) -> Result<[String; 3], Error> {
     let ships: [&str; 3] = match nation {
-        "EN" | "FR" | "SP" | "US" => ["ShpFregat", "ShpPinta", "ShpPinta"],
-        "AC" | "DE" | "HU" | "IN" | "IR" | "MA" | "PU" | "SI" => ["ShpKanoe3"; 3],
+        // Fight Back adds Germany, Russia, Holland and Portugal (frigates and caravels in
+        // their NDS files) and the Haida (war canoes).
+        "EN" | "FR" | "SP" | "US" | "GE" | "RU" | "HO" | "PO" => ["ShpFregat", "ShpPinta", "ShpPinta"],
+        "AC" | "DE" | "HU" | "IN" | "IR" | "MA" | "PU" | "SI" | "HA" => ["ShpKanoe3"; 3],
         _ => return Err(Error::Setting("nation")),
     };
     Ok(ships.map(|s| format!("{s}({nation})")))
