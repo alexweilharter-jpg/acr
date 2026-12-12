@@ -413,6 +413,14 @@ impl InGame {
         world.rules = self.setup.rules;
         // ACR's generated random maps have no area tables; the computer players need them.
         if matches!(self.setup.kind, crate::ui::GameKind::RandomMap(_)) {
+            // ACR's battle AI leads the computer players' soldiers (random maps put player k
+            // in nation `color`, `Mission::new`).
+            world.battle_ai = self
+                .setup
+                .players
+                .iter()
+                .filter(|p| matches!(p.control, crate::ui::setup::Control::Computer(_)))
+                .fold(0u8, |m, p| m | 1 << (p.color & 7));
             let (land, water) = std::sync::Arc::make_mut(&mut world.map).add_missing_areas();
             if let Some(map) = self.map.as_mut() {
                 map.land_areas = map.land_areas.take().or(land);

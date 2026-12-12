@@ -147,6 +147,12 @@ impl InGame {
     }
 
     /// The whole map revealed or the fog of war again (`drive` `fog`).
+    pub fn set_battle_ai(&mut self, mask: u8) {
+        if let Some(w) = self.world.as_mut() {
+            w.battle_ai = mask;
+        }
+    }
+
     pub fn set_open_fog(&mut self, open: bool) {
         self.mission.set_open_fog(open);
     }

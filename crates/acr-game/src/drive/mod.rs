@@ -1256,6 +1256,12 @@ impl Driver {
                 job.steps.push_back(Step::Frame);
                 Ok(true)
             }
+            Request::BattleAi(mask) => {
+                let Mode::InGame(g) = &mut game.mode else { return Err("no game".into()) };
+                g.set_battle_ai(mask);
+                job.reply.insert("battle_ai".into(), Value::from(mask));
+                Ok(true)
+            }
             Request::Fog(on) => {
                 let Mode::InGame(g) = &mut game.mode else { return Err("no game".into()) };
                 g.set_open_fog(!on);

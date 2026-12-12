@@ -295,6 +295,8 @@ pub enum Request {
     },
     /// The fog of war on or off (off: the whole map revealed, as on the blank field).
     Fog(bool),
+    /// Nations led by ACR's battle AI (`acr_sim::battle_ai`), a bit per nation.
+    BattleAi(u8),
     /// The map's trees and stones as models switched on or off over `map_models`.
     MapModels(bool),
     /// Trees or foliage drawn at ground points (render only): `model` (a `.glb` name),
@@ -733,6 +735,7 @@ pub fn parse(line: &str) -> Result<(Option<Value>, Request), String> {
             ),
         }),
         "fog" => Request::Fog(v.get("on").and_then(Value::as_bool).unwrap_or(true)),
+        "battle_ai" => Request::BattleAi(v.get("mask").and_then(Value::as_u64).unwrap_or(0) as u8),
         "map_models" => Request::MapModels(v.get("on").and_then(Value::as_bool).unwrap_or(true)),
         "props" => Request::Props {
             model: string(&v, "model").ok_or("props: missing \"model\"")?,

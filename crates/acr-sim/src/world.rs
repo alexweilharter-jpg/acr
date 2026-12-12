@@ -592,6 +592,9 @@ pub struct World {
     /// Optional rules of this game (from the game setup; the default is the original game).
     /// Hashed only when not the default.
     pub rules: crate::Rules,
+    /// ACR's battle AI ([`crate::battle_ai`]): a bit per nation whose free soldiers it leads
+    /// (the computer players of a random map); 0 = off, as in the original.
+    pub battle_ai: u8,
     /// Fires left on the ground by bursting shells (only with the rule
     /// [`crate::Rules::hit_locations`]); hashed only while there are some.
     pub ground_fires: crate::ground_fire::GroundFires,
@@ -754,6 +757,7 @@ impl World {
             armies: Default::default(),
             ai: [false; PLAYERS],
             rules: Default::default(),
+            battle_ai: 0,
             ground_fires: Default::default(),
             mortar_zones: Default::default(),
             piles: Default::default(),
@@ -1148,6 +1152,7 @@ impl World {
             crate::prof_scope!("sim.search_victims");
             crate::combat::search_victims(self);
         }
+        crate::battle_ai::tick(self);
         crate::leash::tick(self);
         crate::ship::process_fishing(self);
         if self.tick.0 & 255 == 0 {

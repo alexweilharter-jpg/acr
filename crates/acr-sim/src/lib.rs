@@ -22,6 +22,7 @@ pub mod artillery;
 pub mod assets;
 pub mod ball_terrain;
 pub mod bars;
+pub mod battle_ai;
 pub mod body;
 pub mod capture;
 pub mod catalog;
