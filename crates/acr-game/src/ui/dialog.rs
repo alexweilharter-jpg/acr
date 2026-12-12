@@ -774,8 +774,12 @@ impl Dialog {
         }
     }
 
+    /// Whether the widget takes the point `p` in its own (unscrolled) coordinates. The clip
+    /// window is on the screen, so callers test it with the screen point: testing it with
+    /// the unscrolled point made rows scrolled in from below the clip unclickable (the random
+    /// map's options from "Fog of War" on).
     fn hit(w: &Widget, p: [f32; 2]) -> bool {
-        w.enabled && w.rect.contains(p) && w.clip.contains(p)
+        w.enabled && w.rect.contains(p)
     }
 
     /// The vertical shift of a widget by its scroll owner (0x47d273).
@@ -1758,6 +1762,24 @@ mod tests {
         d.choose(a, 1);
         assert_eq!(d.press([12.0, 12.0]).chosen, Some(1));
         assert_eq!(d.press([17.0, 17.0]).chosen, None);
+    }
+
+    #[test]
+    fn rows_scrolled_into_the_clip_take_clicks() {
+        let mut d = Dialog::default();
+        let bar = d.add_scroll_bar(&lib(), 200, 0, 78, 100, 0, "A.GP", 0);
+        d.set_clip(Some(Rect::new(0, 0, 100, 30)));
+        // Below the clip until the bar scrolls 30 px.
+        let a = d.add_area(Rect::new(10, 40, 10, 10));
+        d.widgets[a].scroll_owner = Some(bar);
+        d.choose(a, 1);
+        d.set_clip(None);
+        assert_eq!(d.press([12.0, 42.0]).chosen, None);
+        if let Kind::ScrollBar(b) = &mut d.widgets[bar].kind {
+            b.pos = 30;
+        }
+        assert_eq!(d.press([12.0, 12.0]).chosen, Some(1));
+        assert_eq!(d.press([12.0, 42.0]).chosen, None);
     }
 
     #[test]
