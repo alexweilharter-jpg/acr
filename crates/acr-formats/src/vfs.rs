@@ -30,6 +30,11 @@ enum Layer {
     Listed {
         label: String,
     },
+    /// Files generated in memory (e.g. nations derived by [`crate::nation_recipe`]).
+    Memory {
+        label: String,
+        files: Vec<Vec<u8>>,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -37,12 +42,16 @@ enum Location {
     Archive { layer: usize, entry: usize },
     Loose { layer: usize },
     Listed { layer: usize, item: usize },
+    Memory { layer: usize, item: usize },
 }
 
 impl Location {
     fn layer(self) -> usize {
         match self {
-            Location::Archive { layer, .. } | Location::Loose { layer } | Location::Listed { layer, .. } => layer,
+            Location::Archive { layer, .. }
+            | Location::Loose { layer }
+            | Location::Listed { layer, .. }
+            | Location::Memory { layer, .. } => layer,
         }
     }
 }
@@ -64,6 +73,10 @@ pub enum Located<'a> {
     Listed {
         layer: usize,
         item: usize,
+    },
+    /// A file generated in memory by [`Vfs::mount_memory`].
+    Memory {
+        data: &'a [u8],
     },
 }
 
@@ -148,6 +161,18 @@ impl Vfs {
         Ok(())
     }
 
+    /// Mounts files generated in memory; they override everything mounted before.
+    pub fn mount_memory(&mut self, label: String, files: Vec<(String, Vec<u8>)>) -> usize {
+        let layer = self.layers.len();
+        let mut data = Vec::with_capacity(files.len());
+        for (item, (path, bytes)) in files.into_iter().enumerate() {
+            self.index.insert(normalize_path(&path), (path, Location::Memory { layer, item }));
+            data.push(bytes);
+        }
+        self.layers.push(Layer::Memory { label, files: data });
+        layer
+    }
+
     /// Mounts files known only by their game paths (e.g. `Sound\Baraban.wav`); read them
     /// via [`Vfs::locate`]. Returns the layer number.
     pub fn mount_listed(&mut self, label: String, paths: impl IntoIterator<Item = String>) -> usize {
@@ -174,6 +199,7 @@ impl Vfs {
                 Located::Loose { path: root.join(original.replace('\\', std::path::MAIN_SEPARATOR_STR)) }
             }
             (Location::Listed { layer, item }, Layer::Listed { .. }) => Located::Listed { layer: *layer, item: *item },
+            (Location::Memory { item, .. }, Layer::Memory { files, .. }) => Located::Memory { data: &files[*item] },
             _ => unreachable!("location always refers to a layer of matching kind"),
         })
     }
@@ -202,6 +228,7 @@ impl Vfs {
                 io::ErrorKind::Unsupported,
                 format!("{path} is a listed file; read it through locate()"),
             )),
+            (Location::Memory { item, .. }, Layer::Memory { files, .. }) => Ok(files[item].clone()),
             _ => unreachable!("location always refers to a layer of matching kind"),
         }
     }
@@ -212,7 +239,7 @@ impl Vfs {
             let label = match &self.layers[location.layer()] {
                 Layer::Archive { label, .. } => label.as_str(),
                 Layer::Dir { .. } => "<loose>",
-                Layer::Listed { label } => label.as_str(),
+                Layer::Listed { label } | Layer::Memory { label, .. } => label.as_str(),
             };
             (original.as_str(), label)
         })

@@ -12,6 +12,7 @@ pub mod grd;
 pub mod gsc;
 pub mod m3d;
 pub mod missions;
+pub mod nation_recipe;
 pub mod pal;
 pub mod raster;
 pub mod rlc;

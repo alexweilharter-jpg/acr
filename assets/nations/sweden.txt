@@ -1,0 +1,9 @@
+// Neuschweden (Nya Sverige, 1638-1655), die schwedische Kolonie am Delaware.
+// Abgeleitet von Holland: gleiche Einheiten und Gebaeude, eigene Typ-Ids (SW),
+// eigener Techbaum und eigene Computer-KI (Kopie der hollaendischen).
+// Format: crates/acr-formats/src/nation_recipe.rs
+ID       SWEDEN
+NAME     Sweden
+SUFFIX   SW
+TEMPLATE HO
+MENU     Schweden

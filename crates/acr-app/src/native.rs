@@ -10,9 +10,14 @@ use crate::{Assets, LoadCallback};
 pub struct NativeAssets(RefCell<Vfs>);
 
 impl NativeAssets {
-    /// Mounts the archives and loose files of an original installation.
+    /// Mounts the archives and loose files of an original installation, then the nations
+    /// of ACR's built-in recipes (`acr_formats::nation_recipe`) whose template is installed.
     pub fn open(game_dir: &Path) -> Result<Self, String> {
-        Vfs::open_game_dir(game_dir).map(|v| Self(RefCell::new(v))).map_err(|e| format!("{}: {e}", game_dir.display()))
+        let mut vfs = Vfs::open_game_dir(game_dir).map_err(|e| format!("{}: {e}", game_dir.display()))?;
+        for problem in vfs.mount_built_in_nations() {
+            log::info!("{problem}");
+        }
+        Ok(Self(RefCell::new(vfs)))
     }
 }
 

@@ -170,6 +170,7 @@ impl WebAssets {
                     .map_err(|e| format!("{e:?}"))?;
                 Ok(js_sys::Uint8Array::new(&buffer).to_vec())
             }
+            Some(Located::Memory { data }) => Ok(data.to_vec()),
             Some(Located::Loose { .. }) => Err(format!("{path}: unexpected local path in the browser")),
             None => Err(format!("{path} not found")),
         }
