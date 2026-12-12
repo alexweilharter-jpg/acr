@@ -810,15 +810,24 @@ impl Game {
         self.audio.set_volumes(effects, music);
     }
 
-    /// The window size of the options' resolution (not in fullscreen or the browser).
+    /// The options' resolution: borderless fullscreen ("Vollbild") or a window of that
+    /// size (not in the browser or under the driver).
     fn apply_resolution(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         if self.driver.is_none()
             && let Some(window) = &self.window
-            && window.fullscreen().is_none()
         {
             let settings = self.ui.settings();
-            let [w, h] = ui::settings::RESOLUTIONS[settings.resolution.min(ui::settings::RESOLUTIONS.len() - 1)];
+            if settings.resolution >= ui::settings::FULLSCREEN {
+                if window.fullscreen().is_none() {
+                    window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+                }
+                return;
+            }
+            if window.fullscreen().is_some() {
+                window.set_fullscreen(None);
+            }
+            let [w, h] = ui::settings::RESOLUTIONS[settings.resolution];
             let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(w, h));
         }
     }
@@ -980,7 +989,8 @@ impl ApplicationHandler<Event> for Game {
         let driven = self.driver.is_some();
         #[cfg(target_arch = "wasm32")]
         let driven = false;
-        if self.stored_settings && !driven {
+        // Stored settings, or the default fullscreen without a settings file.
+        if !driven && (self.stored_settings || self.ui.settings().resolution >= ui::settings::FULLSCREEN) {
             self.apply_resolution();
         }
         let proxy = self.proxy.clone();

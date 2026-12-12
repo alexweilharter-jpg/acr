@@ -7,7 +7,7 @@
 
 use super::super::dialog::{Align, CANCEL, Kind, OK, WidgetId};
 use super::super::draw::Draw;
-use super::super::settings::{CONTROL_CHOICES, RESOLUTIONS, Settings};
+use super::super::settings::{CONTROL_CHOICES, Settings};
 use super::super::{Ctx, Input, Nav, Screen};
 use super::{Menu, font};
 
@@ -130,7 +130,7 @@ impl Screen for Options {
             combo.lines = lines;
             c
         };
-        let resolutions = RESOLUTIONS.iter().map(|[w, h]| format!("{w}x{h}").into_bytes()).collect();
+        let resolutions = super::super::settings::resolution_lines();
         self.resolution = combo(m, 284, resolutions, s.resolution);
         let modes = vec![ctx.texts.get("SLOWMOD").to_vec(), ctx.texts.get("FASTMOD").to_vec()];
         self.game_mode = combo(m, 448, modes, s.game_mode);

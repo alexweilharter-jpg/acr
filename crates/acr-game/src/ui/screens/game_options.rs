@@ -12,7 +12,7 @@
 use super::super::dialog::{Align, CANCEL, Kind, OK, WidgetId};
 use super::super::draw::{Draw, Rect};
 use super::super::graphics::{Graphics, PRESETS};
-use super::super::settings::{CONTROL_CHOICES, CameraMode, Controls, Gore, Models, RESOLUTIONS, Settings, Weather};
+use super::super::settings::{CONTROL_CHOICES, CameraMode, Controls, Gore, Models, Settings, Weather};
 use super::super::{Ctx, Input, Nav, Screen};
 use super::{Menu, font};
 use crate::ui::fonts::FontId;
@@ -448,7 +448,7 @@ impl GameOptions {
             ] {
                 m.text(ctx, ox + 76, oy + y, id, font::F18Y3, Align::Left);
             }
-            let resolutions = RESOLUTIONS.iter().map(|[w, h]| format!("{w}x{h}").into_bytes()).collect();
+            let resolutions = super::super::settings::resolution_lines();
             self.resolution = combo(m, 229, resolutions, s.resolution);
             let music = vec![ctx.texts.get("NOCD").to_vec(), ctx.texts.get("RNDMUS").to_vec()];
             self.music_mode = combo(m, 285, music, s.music_mode);

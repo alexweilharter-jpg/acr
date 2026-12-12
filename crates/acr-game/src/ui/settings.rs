@@ -39,7 +39,7 @@ pub struct Settings {
     pub scroll_speed: i32,
     /// `FPSTime`: frame delay 0..=100; the slider shows `100 - FPSTime`.
     pub frame_time: i32,
-    /// Index into [`RESOLUTIONS`].
+    /// Index into [`RESOLUTIONS`], or [`FULLSCREEN`].
     pub resolution: usize,
     /// Record games (`Spiel aufzeichnen`) into `record_file`.
     pub record: bool,
@@ -298,6 +298,14 @@ pub const CONTROL_CHOICES: [(&[u8], Controls, bool); 3] = [
 
 /// Window sizes offered as "Grafikauflösung"; the menus always lay out 1024x768 and scale.
 pub const RESOLUTIONS: [[u32; 2]; 4] = [[800, 600], [1024, 768], [1280, 960], [1600, 1200]];
+/// The resolution line after [`RESOLUTIONS`]: borderless fullscreen on the current monitor
+/// (ACR; the default in this fork).
+pub const FULLSCREEN: usize = RESOLUTIONS.len();
+
+/// The lines of the resolution combo box: the window sizes, then "Vollbild".
+pub fn resolution_lines() -> Vec<Vec<u8>> {
+    RESOLUTIONS.iter().map(|[w, h]| format!("{w}x{h}").into_bytes()).chain([b"Vollbild".to_vec()]).collect()
+}
 
 impl Default for Settings {
     fn default() -> Self {
@@ -309,7 +317,7 @@ impl Default for Settings {
             scroll_speed: 4,
             // `FPSTime = 50` at start-up (0x4a8541).
             frame_time: 50,
-            resolution: 1,
+            resolution: FULLSCREEN,
             record: false,
             record_file: Vec::new(),
             // Alex's fork: the modern scheme (wheel zoom, W/A/S/D) is the default.
@@ -528,9 +536,7 @@ impl Settings {
                 "game_mode" => s.game_mode = int.map_or(s.game_mode, |v| v.clamp(0, 1) as usize),
                 "scroll_speed" => s.scroll_speed = int.map_or(s.scroll_speed, |v| v.clamp(2, 10)),
                 "frame_time" => s.frame_time = int.map_or(s.frame_time, |v| v.clamp(0, 100)),
-                "resolution" => {
-                    s.resolution = int.map_or(s.resolution, |v| v.clamp(0, RESOLUTIONS.len() as i32 - 1) as usize)
-                }
+                "resolution" => s.resolution = int.map_or(s.resolution, |v| v.clamp(0, FULLSCREEN as i32) as usize),
                 "record" => s.record = value == "1",
                 "record_file" => {
                     s.record_file = (0..value.len() / 2)
@@ -774,7 +780,7 @@ group_move=off"
         assert_eq!(Settings::decode("sea_state=gale").sea_state, SeaState::Calm);
         assert_eq!(Settings::default().sea_state, SeaState::Calm);
         let odd = Settings::decode("scroll_speed=99\nfoo=1\nresolution=x\ncontrols=modern\nmodels=3d\ngore=off");
-        assert_eq!((odd.scroll_speed, odd.resolution, odd.controls), (10, 1, Controls::Modern));
+        assert_eq!((odd.scroll_speed, odd.resolution, odd.controls), (10, FULLSCREEN, Controls::Modern));
         assert_eq!((odd.models, odd.camera, odd.gore), (Models::Off, CameraMode::Fixed, Gore::Off));
         let all = Settings::decode("models=all\ncamera=free");
         assert_eq!((all.models, all.camera, all.gore), (Models::All, CameraMode::Free, Gore::Full));
