@@ -413,7 +413,11 @@ impl InGame {
         world.rules = self.setup.rules;
         // ACR's generated random maps have no area tables; the computer players need them.
         if matches!(self.setup.kind, crate::ui::GameKind::RandomMap(_)) {
-            std::sync::Arc::make_mut(&mut world.map).add_missing_areas();
+            let (land, water) = std::sync::Arc::make_mut(&mut world.map).add_missing_areas();
+            if let Some(map) = self.map.as_mut() {
+                map.land_areas = map.land_areas.take().or(land);
+                map.water_areas = map.water_areas.take().or(water);
+            }
         }
         log::info!("world: {} units, {} map objects, {report:?}", world.units.len(), world.objects.len());
         let catalog = &world.catalog;

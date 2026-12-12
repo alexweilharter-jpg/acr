@@ -550,7 +550,7 @@ pub fn take_resources_step(api: &mut Api, g: usize, nation: u8, res: u8, last: &
         for _ in 0..32 {
             let x = cx + (api.world.random.rando() & 0x7ff) - 0x400;
             let y = cy + (api.world.random.rando() & 0x7ff) - 0x400;
-            if api.world.sources.determine(x, y) == Some(res) {
+            if acr_sim::gather::determine(api.world, x, y) == Some(res) {
                 let d = super::norma(cx - x, cy - y);
                 if best.is_none_or(|b| d < b.0) {
                     best = Some((d, x, y));
@@ -598,7 +598,7 @@ fn is_resource_enabled(api: &mut Api, c: &mut Call) -> Result<u32> {
         for _ in 0..16 {
             let x = bx + (api.world.random.rando() & 0x3ff) - 0x200;
             let y = by + (api.world.random.rando() & 0x3ff) - 0x200;
-            if api.world.sources.determine(x, y).map(u16::from) == Some(res) {
+            if acr_sim::gather::determine(api.world, x, y).map(u16::from) == Some(res) {
                 return Ok(1);
             }
         }

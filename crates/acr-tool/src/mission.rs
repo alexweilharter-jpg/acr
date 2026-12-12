@@ -108,9 +108,11 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         _ => M3dMap::parse(&vfs.read(&files.map)?)?,
     };
     let (mut world, report) = World::from_map(&m3d, &data.shapes, Arc::new(data.catalog), Arc::new(data.formations));
+    let mut m3d = m3d;
     if m3d.land_areas.is_none() && files.map.starts_with("RN") {
-        // Generated random maps get their areas like in the game.
-        std::sync::Arc::make_mut(&mut world.map).add_missing_areas();
+        // Generated random maps get their areas like in the game (map and scripts).
+        let (land, water) = std::sync::Arc::make_mut(&mut world.map).add_missing_areas();
+        (m3d.land_areas, m3d.water_areas) = (land, m3d.water_areas.take().or(water));
     }
     if !report.unknown_types.is_empty() {
         println!("  {} unknown unit types", report.unknown_types.len());

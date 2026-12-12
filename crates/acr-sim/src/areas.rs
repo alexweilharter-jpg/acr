@@ -11,9 +11,9 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 
-use acr_formats::m3d::Grid;
+use acr_formats::m3d::{Area, Areas, Grid};
 
-use crate::map::{AreaGraph, LockMap};
+use crate::map::LockMap;
 
 /// Side of the blocks an area is cut from, in 64 px cells.
 const BLOCK: i32 = 14;
@@ -22,9 +22,10 @@ const SUB: i32 = 4;
 /// Most areas the u16 tables can index (0xFFFE and 0xFFFF are "none").
 const MAX_AREAS: usize = 0xFFF0;
 
-/// Builds the area graph of a lock map: a 64 px cell belongs to an area when at least half
-/// of its 16 lock cells are free. `None` when no cell is passable.
-pub fn build(lock: &LockMap, lock_side: i32) -> Option<AreaGraph> {
+/// Builds the area tables of a lock map: a 64 px cell belongs to an area when at least half
+/// of its 16 lock cells are free. `None` when no cell is passable. The tables go both to the
+/// map (`MapGrid::land_areas`) and to the scripts (`ScriptState::topo`), like a map's `TOP1`.
+pub fn build(lock: &LockMap, lock_side: i32) -> Option<Areas> {
     let side = lock_side / SUB;
     if side <= 0 {
         return None;
@@ -153,14 +154,20 @@ pub fn build(lock: &LockMap, lock_side: i32) -> Option<AreaGraph> {
             }
         }
     }
-    Some(AreaGraph {
-        count,
-        centers,
-        next,
-        dist,
-        cells: Grid { width: w, height: h, cells },
-        links: links.into_iter().map(|l| l.into_iter().map(|(a, _)| a).collect()).collect(),
-    })
+    let areas = centers
+        .iter()
+        .zip(links)
+        .map(|(&(x, y), links)| {
+            // The record as the loader reads it: centre at 0 and 2, extra count at 7 (none),
+            // link count at 13; the rest stays zero (stale pointers in the shipped maps).
+            let mut record = vec![0u8; 85];
+            record[0..2].copy_from_slice(&(x as u16).to_le_bytes());
+            record[2..4].copy_from_slice(&(y as u16).to_le_bytes());
+            record[13..15].copy_from_slice(&(links.len() as u16).to_le_bytes());
+            Area { x: x as u16, y: y as u16, record, extra: Vec::new(), links }
+        })
+        .collect();
+    Some(Areas { areas, next_hop: next, distance: dist, cells: Grid { width: w, height: h, cells } })
 }
 
 #[cfg(test)]
@@ -172,7 +179,7 @@ mod tests {
         // 64 × 64 lock cells = 16 × 16 area cells; a wall of water down the middle.
         let mut lock = LockMap::new(64, 64);
         lock.set_rect(28, 0, 8, 64);
-        let g = build(&lock, 64).unwrap();
+        let g = crate::map::AreaGraph::from_areas(&build(&lock, 64).unwrap());
         let left = g.area_at(1, 1);
         let right = g.area_at(14, 1);
         assert!(left < 0xFFFE && right < 0xFFFE && left != right);
@@ -194,7 +201,7 @@ mod tests {
     #[test]
     fn blocks_cut_a_large_field_into_areas_with_routes() {
         let lock = LockMap::new(256, 256); // 64 × 64 area cells, all free
-        let g = build(&lock, 256).unwrap();
+        let g = crate::map::AreaGraph::from_areas(&build(&lock, 256).unwrap());
         assert_eq!(g.count, 25, "5 × 5 blocks of 14 cells");
         let (a, b) = (g.area_at(0, 0), g.area_at(63, 63));
         let hop = g.next_hop(a, b);
