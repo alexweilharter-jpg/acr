@@ -469,4 +469,28 @@ mod tests {
         assert!(out.ends_with(b"#EngKre(SW)\r\n1 2 3 4 5 6\r\n1\r\nEngKre(SW) a\r\n0 0\r\na\r\n"));
         assert!(edit_start_units(&sweden(), start, "Nope(HO)").is_none());
     }
+
+    /// Derives the built-in nations from real game data
+    /// (`ACR_GAME_DIR=... cargo test -p acr-formats -- --ignored derives_from_game_data`).
+    #[test]
+    #[ignore]
+    fn derives_from_game_data() {
+        let dir = std::env::var("ACR_GAME_DIR").expect("ACR_GAME_DIR");
+        let mut vfs = Vfs::open_game_dir(std::path::Path::new(&dir)).unwrap();
+        for (label, text) in BUILT_IN {
+            let r = NationRecipe::parse(text).unwrap();
+            let files = derive(&r, &mut vfs).unwrap();
+            for (p, d) in &files {
+                eprintln!("{label}: {p} ({} bytes)", d.len());
+            }
+            let get = |p: &str| files.iter().find(|(q, _)| q.eq_ignore_ascii_case(p)).map(|(_, d)| d.clone());
+            let lst = NationList::parse(&get("NATIONS.LST").unwrap());
+            assert!(lst.files().iter().any(|f| f.eq_ignore_ascii_case(&format!("{}.NDS", r.id))));
+            let nds = crate::NationDef::parse(&get(&format!("{}.NDS", r.id)).unwrap());
+            assert!(!nds.members.is_empty());
+            assert!(nds.members.iter().all(|m| !m.id.contains(&r.old_suffix())));
+            assert!(get(&format!("AI\\{}.dll", r.name)).is_some(), "AI DLL");
+            assert!(get("AI\\AI.DAT").is_some() && get("TEXT\\NATIONS.TXT").is_some());
+        }
+    }
 }
