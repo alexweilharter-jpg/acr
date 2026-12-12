@@ -20,7 +20,7 @@ mod generator;
 mod rng;
 mod sea;
 
-pub use files::{CostTable, LandShape, ResDat, StartUnits, TerrLine};
+pub use files::{CostTable, LandShape, ResDat, StartUnits, TerrLine, parse_ai_nations};
 pub use rng::Rng;
 pub use sea::{LANDSCAPE as SEA_LANDSCAPE, open_water};
 

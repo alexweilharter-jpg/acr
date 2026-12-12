@@ -66,6 +66,9 @@ pub struct RandomMapSetup {
     pub size: MapSize,
     /// `INTF_CROOM_O5` Klimazone: 0 nordisch, 1 gemäßigt, 2 tropisch, 3 trocken.
     pub climate: usize,
+    /// The `AI\AI.DAT` row of each nation of `TEXT\NATIONS.TXT`, matched by nation id
+    /// ([`crate::random_map::ai_nations`]); empty for the original's fixed order.
+    pub ai_nations: Vec<Option<u8>>,
 }
 
 /// The blank test field of the driver (`docs/testing.md`, "The blank field"): a map built in

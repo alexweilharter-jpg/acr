@@ -833,7 +833,16 @@ impl<'a> Reader<'a> {
                     _ => MapSize::Huge,
                 };
                 let climate = self.small()?;
-                GameKind::RandomMap(RandomMapSetup { seed, landscape, ground, resources, minerals, size, climate })
+                GameKind::RandomMap(RandomMapSetup {
+                    seed,
+                    landscape,
+                    ground,
+                    resources,
+                    minerals,
+                    size,
+                    climate,
+                    ai_nations: Vec::new(),
+                })
             }
             2 => {
                 let size = match self.u()? {

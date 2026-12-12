@@ -26,12 +26,14 @@ const ROOM: &str = "INTERF2\\CREATEGAMEROOM.GP";
 const GAMEBUTTONS: &str = "INTERF2\\GAMEBUTTONS.GP";
 const RES: &str = "TERRAIN\\RES.DAT";
 const NATIONS: &str = "TEXT\\NATIONS.TXT";
+const AI_DAT: &str = "AI\\AI.DAT";
 
 const PLAYERS: usize = 7;
 const ROW_Y: i32 = 162;
 const ROW_H: i32 = 26;
-/// Playable nations: the entries of `NATIONS.TXT` before `#NEUTRAL`.
-const MAX_NATIONS: usize = 12;
+/// Playable nations: the entries of `NATIONS.TXT` before `#NEUTRAL` (the original has 12,
+/// Fight Back 17; ACR's derived nations add more).
+const MAX_NATIONS: usize = 32;
 const COLORS: u8 = 8;
 const TEAMS: u8 = 7;
 
@@ -107,15 +109,7 @@ pub struct RandomMap {
 impl RandomMap {
     fn nations(ctx: &Ctx) -> Vec<Vec<u8>> {
         let Some(data) = ctx.lib.bytes(NATIONS) else { return Vec::new() };
-        data.split(|&b| b == b'\n')
-            .map(|l| l.strip_suffix(b"\r").unwrap_or(l).trim_ascii())
-            .take_while(|l| !l.starts_with(b"#NEUTRAL"))
-            .filter_map(|l| {
-                let space = l.iter().position(|&b| b == b' ')?;
-                Some(l[space + 1..].trim_ascii().to_vec())
-            })
-            .take(MAX_NATIONS)
-            .collect()
+        crate::random_map::menu_nations(&data).into_iter().map(|(_, name)| name).take(MAX_NATIONS).collect()
     }
 
     fn set_team_text(&mut self, ctx: &Ctx, row: usize) {
@@ -155,7 +149,6 @@ impl RandomMap {
                 control,
             });
         }
-        let _ = ctx;
         let seed =
             web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|t| t.as_millis() as u32).unwrap_or(0);
         GameSetup {
@@ -167,6 +160,10 @@ impl RandomMap {
                 minerals: d.combo(self.minerals).cur,
                 size: [MapSize::Normal, MapSize::Large, MapSize::Huge][d.combo(self.size).cur.min(2)],
                 climate: d.combo(self.climate).cur,
+                ai_nations: match (ctx.lib.bytes(NATIONS), ctx.lib.bytes(AI_DAT)) {
+                    (Some(n), Some(a)) => crate::random_map::ai_nations(&n, &a),
+                    _ => Vec::new(),
+                },
             }),
             players,
             local_player: 0,
@@ -186,7 +183,9 @@ impl Screen for RandomMap {
     }
 
     fn assets(&self, _ctx: &Ctx) -> Vec<String> {
-        [BACKGROUND, COMBO, VSCROLL, PLAYERLIST, GAMEMAP, ROOM, GAMEBUTTONS, RES, NATIONS].map(String::from).to_vec()
+        [BACKGROUND, COMBO, VSCROLL, PLAYERLIST, GAMEMAP, ROOM, GAMEBUTTONS, RES, NATIONS, AI_DAT]
+            .map(String::from)
+            .to_vec()
     }
 
     fn build(&mut self, ctx: &Ctx) {
