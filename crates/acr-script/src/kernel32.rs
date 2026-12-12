@@ -161,6 +161,20 @@ fn unsupported(function: &'static str, detail: impl Into<String>) -> Error {
 }
 
 impl Ctx<'_> {
+    /// `GetModuleHandle` of a named module: kernel32 or the guest's own image.
+    fn module_handle(&mut self, name: &str) -> u32 {
+        let name = name.to_ascii_lowercase();
+        let own = self.p.module_path.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
+        match name.as_str() {
+            "kernel32" | "kernel32.dll" => KERNEL32_HANDLE,
+            n if n == own => self.image.base,
+            _ => {
+                self.p.last_error = ERROR_MOD_NOT_FOUND;
+                0
+            }
+        }
+    }
+
     fn cstr(&self, addr: u32) -> Result<Vec<u8>, Error> {
         Ok(self.mem.read_cstr(addr, 0x10000)?)
     }
@@ -444,6 +458,7 @@ shims! {
 
     // Threads and synchronisation: one thread, so locks are no-ops.
     "InitializeCriticalSection" 1 |_, _| Ok(0);
+    "InitializeCriticalSectionAndSpinCount" 2 |_, _| Ok(1);
     "DeleteCriticalSection" 1 |_, _| Ok(0);
     "EnterCriticalSection" 1 |_, _| Ok(0);
     "LeaveCriticalSection" 1 |_, _| Ok(0);
@@ -539,16 +554,16 @@ shims! {
         if a[0] == 0 {
             return Ok(EXE_HANDLE);
         }
-        let name = String::from_utf8_lossy(&c.cstr(a[0])?).to_ascii_lowercase();
-        let own = c.p.module_path.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-        Ok(match name.as_str() {
-            "kernel32" | "kernel32.dll" => KERNEL32_HANDLE,
-            n if n == own => c.image.base,
-            _ => {
-                c.p.last_error = ERROR_MOD_NOT_FOUND;
-                0
-            }
-        })
+        let name = String::from_utf8_lossy(&c.cstr(a[0])?).into_owned();
+        Ok(c.module_handle(&name))
+    };
+    // The wide form, imported by AI DLLs built with newer compilers (community AI mods).
+    "GetModuleHandleW" 1 |c, a| {
+        if a[0] == 0 {
+            return Ok(EXE_HANDLE);
+        }
+        let name = String::from_utf16_lossy(&c.mem.read_wstr(a[0], 0x10000)?);
+        Ok(c.module_handle(&name))
     };
     "LoadLibraryA" 1 |c, a| {
         let name = String::from_utf8_lossy(&c.cstr(a[0])?).to_ascii_lowercase();
@@ -686,6 +701,21 @@ shims! {
     "GetLocalTime" 1 |c, a| write_systemtime(c.mem, a[0]);
     // Deterministic: 16 ms more on every call.
     "GetTickCount" 0 |c, _a| Ok(1_000_000u32.wrapping_add(16u32.wrapping_mul(c.p.calls.get("GetTickCount").copied().unwrap_or(0) as u32)));
+    // 1 January 2002 as a FILETIME (100 ns since 1601), like `write_systemtime`.
+    "GetSystemTimeAsFileTime" 1 |c, a| {
+        c.mem.write_u64(a[0], 126_543_168_000_000_000)?;
+        Ok(0)
+    };
+    // Deterministic like GetTickCount: 16 ms (at 10 MHz) more on every call.
+    "QueryPerformanceCounter" 1 |c, a| {
+        let n = c.p.calls.get("QueryPerformanceCounter").copied().unwrap_or(0) as u64;
+        c.mem.write_u64(a[0], 10_000_000 + 160_000 * n)?;
+        Ok(1)
+    };
+    "QueryPerformanceFrequency" 1 |c, a| {
+        c.mem.write_u64(a[0], 10_000_000)?;
+        Ok(1)
+    };
     "GetTimeZoneInformation" 1 |c, a| {
         c.mem.fill(a[0], 172, 0)?;
         Ok(0) // TIME_ZONE_ID_UNKNOWN
@@ -746,6 +776,8 @@ shims! {
     "RtlUnwind" 4 |_, _| unreachable!("handled by the runtime");
     "UnhandledExceptionFilter" 1 |_, _| Err(unsupported("UnhandledExceptionFilter", "unhandled guest exception"));
     "SetUnhandledExceptionFilter" 1 |_, _| Ok(0);
+    "IsDebuggerPresent" 0 |_, _| Ok(0);
+    "GetCurrentProcessId" 0 |_, _| Ok(0x1000);
 }
 
 #[cfg(test)]
