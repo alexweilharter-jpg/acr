@@ -12,6 +12,7 @@ mod android;
 mod animal_sounds;
 mod blank_map;
 mod canvas;
+mod conquest;
 mod crowd_sounds;
 mod diplomacy;
 pub mod drive;
@@ -926,7 +927,7 @@ impl Game {
     /// Ends the current game and returns to the menu it was started from.
     fn leave_game(&mut self) {
         match &self.mode {
-            Mode::InGame(game) => self.ui.finish_game(&game.setup, game.mission_result()),
+            Mode::InGame(game) => self.ui.finish_game(&game.setup, game.mission_result(), game.survivors()),
             _ => self.ui.leave_game(),
         }
         self.mode = Mode::Menus;

@@ -351,10 +351,25 @@ impl Ui {
     /// the game and continue after it (0x5c4e30, 0x5d66b0): the campaign's or the single
     /// missions' list; random maps return to the main menu. A won campaign mission opens
     /// the missions it names and stores the player's progress (0x4bcbb1).
-    pub fn finish_game(&mut self, setup: &GameSetup, won: Option<bool>) {
+    pub fn finish_game(&mut self, setup: &GameSetup, won: Option<bool>, survivors: Option<(usize, usize)>) {
         self.leave_game();
         let mission = match &setup.kind {
             GameKind::Mission(mission) => mission,
+            GameKind::Acr(crate::acr_missions::AcrMission::Conquest(b)) => {
+                // A left battle counts as lost.
+                let (own, enemy) = survivors.unwrap_or((0, 1));
+                let won = won == Some(true);
+                let (own, enemy) = if won { (own.max(1), 0) } else { (0, enemy.max(1)) };
+                let name =
+                    crate::conquest::store_name(&acr_formats::CodePage::Cp1252.decode(&self.profile.borrow().name));
+                let mut campaign = crate::conquest::Campaign::current(self.profiles.read(&name).as_deref());
+                campaign.finish_battle(b, won, (crate::conquest::regiments(own), crate::conquest::regiments(enemy)));
+                if let Err(e) = self.profiles.write(&name, &campaign.write()) {
+                    log::error!("conquest campaign {name}: {e}");
+                }
+                self.push(Box::new(screens::single_mission::SingleMission::default().at_conquest()));
+                return;
+            }
             GameKind::Acr(m) => {
                 self.push(Box::new(screens::single_mission::SingleMission::default().at_acr(*m)));
                 return;
@@ -808,11 +823,11 @@ mod tests {
         ui.lib.take_requests();
         ui.lib.insert(screens::campaign::CAMPAIGNS, Ok(CAMPAIGNS.to_vec()));
         ui.profile.borrow_mut().name = b"Einstein".to_vec();
-        ui.finish_game(&campaign_setup(0), Some(false));
+        ui.finish_game(&campaign_setup(0), Some(false), None);
         assert_eq!(ui.stack.len(), 3, "main menu, campaigns, the campaign's missions");
         assert_eq!(screens::single_mission::progress(&ui.ctx()).shown(0), 1);
 
-        ui.finish_game(&campaign_setup(0), Some(true));
+        ui.finish_game(&campaign_setup(0), Some(true), None);
         let progress = screens::single_mission::progress(&ui.ctx());
         assert!(progress.is_open(0, 1) && !progress.is_open(0, 2));
         assert_eq!(ui.profiles.read("Einstein").as_deref(), Some(&b"1 3 16843009 33686017 16843008 "[..]));

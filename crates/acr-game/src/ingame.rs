@@ -427,6 +427,11 @@ impl InGame {
                 map.water_areas = map.water_areas.take().or(water);
             }
         }
+        if let crate::ui::GameKind::Acr(m) = self.setup.kind
+            && m.battle_ai()
+        {
+            world.battle_ai = 1 << 1;
+        }
         log::info!("world: {} units, {} map objects, {report:?}", world.units.len(), world.objects.len());
         let catalog = &world.catalog;
         self.objects.set_names((0..catalog.len()).map(|i| {
@@ -614,6 +619,11 @@ impl InGame {
     }
 
     /// How the mission ended: `Some(true)` won, `Some(false)` lost, `None` not over.
+    /// The living soldiers of both sides of a conquest battle.
+    pub fn survivors(&self) -> Option<(usize, usize)> {
+        self.world.as_ref().map(crate::acr_missions::AcrMission::survivors)
+    }
+
     pub fn mission_result(&self) -> Option<bool> {
         self.mission.ended
     }

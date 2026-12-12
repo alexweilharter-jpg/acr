@@ -54,6 +54,12 @@ pub fn progress(ctx: &Ctx) -> missions::Progress {
     }
 }
 
+/// The player's conquest campaign; a new one after a won or lost campaign.
+fn conquest_campaign(ctx: &Ctx) -> crate::conquest::Campaign {
+    let name = crate::conquest::store_name(&acr_formats::CodePage::Cp1252.decode(&ctx.profile.borrow().name));
+    crate::conquest::Campaign::current(ctx.profiles.read(&name).as_deref())
+}
+
 /// Text viewer of the briefing: position, size, line height and its scroll bar.
 const TEXT: (i32, i32, [i32; 2]) = (605, 445, [342, 226]);
 const TEXT_LINE_H: i32 = 21;
@@ -70,6 +76,10 @@ pub struct SingleMission {
     acr: Vec<AcrMission>,
     /// The ACR mission selected when the list opens.
     start_acr: Option<AcrMission>,
+    /// Select the first conquest battle when the list opens.
+    start_conquest: bool,
+    /// The conquest campaign's overview, the briefing of its battles.
+    conquest_text: Vec<u8>,
     list: WidgetId,
     difficulty: WidgetId,
     preview: WidgetId,
@@ -93,6 +103,12 @@ impl SingleMission {
     /// Opens the list with ACR's mission `mission` selected (returning from a game).
     pub fn at_acr(mut self, mission: AcrMission) -> Self {
         self.start_acr = Some(mission);
+        self
+    }
+
+    /// Opens the list at the conquest campaign's battles (returning from one).
+    pub fn at_conquest(mut self) -> Self {
+        self.start_conquest = true;
         self
     }
 
@@ -207,6 +223,15 @@ impl Screen for SingleMission {
     fn build(&mut self, ctx: &Ctx) {
         self.missions = self.load(ctx);
         self.acr = if self.campaign.is_none() { AcrMission::ALL.to_vec() } else { Vec::new() };
+        if self.campaign.is_none() {
+            let campaign = conquest_campaign(ctx);
+            let first = self.missions.len() + self.acr.len();
+            self.acr.extend(campaign.battles().into_iter().map(AcrMission::Conquest));
+            self.conquest_text = crate::acr_missions::encode(&campaign.overview());
+            if std::mem::take(&mut self.start_conquest) {
+                self.start = first;
+            }
+        }
         if let Some(m) = self.start_acr.take()
             && let Some(i) = self.acr.iter().position(|&a| a == m)
         {
@@ -247,7 +272,14 @@ impl Screen for SingleMission {
             .missions
             .iter()
             .map(|m| ctx.lib.bytes(m.briefing()).map(|b| b.to_vec()).unwrap_or_default())
-            .chain(self.acr.iter().map(|m| m.briefing()))
+            .chain(self.acr.iter().map(|m| match m {
+                AcrMission::Conquest(b) => {
+                    let mut t = crate::acr_missions::encode(&format!("{}\n\n", b.title()));
+                    t.extend_from_slice(&self.conquest_text);
+                    t
+                }
+                _ => m.briefing(),
+            }))
             .collect::<Vec<_>>();
         for (i, text) in briefings.into_iter().enumerate() {
             let (x, y, size) = TEXT;

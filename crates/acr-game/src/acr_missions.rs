@@ -17,6 +17,8 @@ use crate::ui::setup::{Control, Difficulty, Ground, PlayerSetup};
 pub enum AcrMission {
     /// Perry's squadron against Barclay's off Put-in-Bay; the player commands the Americans.
     LakeErie1813,
+    /// A field battle of the conquest campaign (`crate::conquest`).
+    Conquest(crate::conquest::Battle),
 }
 
 /// The ticks between two rounds of the computer player's orders.
@@ -28,29 +30,35 @@ impl AcrMission {
     pub const ALL: [AcrMission; 1] = [AcrMission::LakeErie1813];
 
     /// The identifier kept in savegames.
-    pub fn id(self) -> &'static str {
+    pub fn id(self) -> String {
         match self {
-            AcrMission::LakeErie1813 => "lake_erie_1813",
+            AcrMission::LakeErie1813 => "lake_erie_1813".to_owned(),
+            AcrMission::Conquest(b) => b.id(),
         }
     }
 
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|m| m.id() == id)
+        Self::ALL
+            .into_iter()
+            .find(|m| m.id() == id)
+            .or_else(|| crate::conquest::Battle::from_id(id).map(AcrMission::Conquest))
     }
 
     /// The name in the mission list (CP1252).
     pub fn name(self) -> Vec<u8> {
         match self {
             AcrMission::LakeErie1813 => encode("Seeschlacht auf dem Eriesee"),
+            AcrMission::Conquest(b) => encode(&b.title()),
         }
     }
 
     /// The briefing the single missions screen shows (CP1252, paragraphs split by a blank
     /// line).
     pub fn briefing(self) -> Vec<u8> {
-        encode(match self {
-            AcrMission::LakeErie1813 => BRIEFING_LAKE_ERIE,
-        })
+        match self {
+            AcrMission::LakeErie1813 => encode(BRIEFING_LAKE_ERIE),
+            AcrMission::Conquest(b) => encode(&b.title()),
+        }
     }
 
     /// The players: the human first (owner 0), then the computer's.
@@ -67,6 +75,22 @@ impl AcrMission {
                     control: Control::Computer(Difficulty::Normal),
                 },
             ],
+            AcrMission::Conquest(b) => vec![
+                PlayerSetup {
+                    name: Vec::new(),
+                    nation: crate::conquest::Faction::Britain.nation(),
+                    color: 0,
+                    team: 1,
+                    control: Control::Human,
+                },
+                PlayerSetup {
+                    name: encode(b.enemy.name()),
+                    nation: b.enemy.nation(),
+                    color: 1,
+                    team: 2,
+                    control: Control::Computer(Difficulty::Normal),
+                },
+            ],
         }
     }
 
@@ -74,6 +98,7 @@ impl AcrMission {
     pub fn map(self) -> M3dMap {
         match self {
             AcrMission::LakeErie1813 => lake_erie_map(),
+            AcrMission::Conquest(b) => conquest_map(&b),
         }
     }
 
@@ -96,7 +121,26 @@ impl AcrMission {
                     None
                 }
             }
+            AcrMission::Conquest(_) => {
+                if soldiers(world, 0).next().is_none() {
+                    Some(false)
+                } else if soldiers(world, 1).next().is_none() {
+                    Some(true)
+                } else {
+                    None
+                }
+            }
         }
+    }
+
+    /// Whether ACR's battle AI leads the computer's soldiers.
+    pub fn battle_ai(self) -> bool {
+        matches!(self, AcrMission::Conquest(_))
+    }
+
+    /// The living soldiers of the player and of the computer.
+    pub fn survivors(world: &World) -> (usize, usize) {
+        (soldiers(world, 0).count(), soldiers(world, 1).count())
     }
 
     /// The computer player's orders for this tick: every `ORDER_PERIOD` ticks (the first at
@@ -105,16 +149,20 @@ impl AcrMission {
         if !world.tick.0.is_multiple_of(ORDER_PERIOD) {
             return Vec::new();
         }
-        match self {
-            AcrMission::LakeErie1813 => {
-                let target: Vec<_> = ships(world, 0).map(|u| u.pos).collect();
+        let (own, enemy): (Vec<&acr_sim::Unit>, Vec<&acr_sim::Unit>) = match self {
+            AcrMission::LakeErie1813 => (ships(world, 0).collect(), ships(world, 1).collect()),
+            AcrMission::Conquest(_) => (soldiers(world, 0).collect(), soldiers(world, 1).collect()),
+        };
+        {
+            {
+                let target: Vec<_> = own.iter().map(|u| u.pos).collect();
                 if target.is_empty() {
                     return Vec::new();
                 }
                 let n = target.len() as i64;
                 let x = target.iter().map(|p| i64::from(p.x)).sum::<i64>() / n;
                 let y = target.iter().map(|p| i64::from(p.y)).sum::<i64>() / n;
-                let idle: Vec<EntityId> = ships(world, 1).filter(|u| u.idle()).map(|u| u.id).collect();
+                let idle: Vec<EntityId> = enemy.iter().filter(|u| u.idle()).map(|u| u.id).collect();
                 if idle.is_empty() {
                     return Vec::new();
                 }
@@ -122,6 +170,11 @@ impl AcrMission {
             }
         }
     }
+}
+
+/// The living units of `owner` (the conquest battles have soldiers only).
+fn soldiers(world: &World, owner: u8) -> impl Iterator<Item = &acr_sim::Unit> {
+    world.units.iter().filter(move |u| u.owner == owner && u.living())
 }
 
 /// The living ships of `owner`.
@@ -132,7 +185,7 @@ fn ships(world: &World, owner: u8) -> impl Iterator<Item = &acr_sim::Unit> {
         .filter(move |u| u.owner == owner && u.living() && world.catalog.get(u.kind).id.starts_with("Shp"))
 }
 
-fn encode(text: &str) -> Vec<u8> {
+pub fn encode(text: &str) -> Vec<u8> {
     acr_formats::CodePage::Cp1252.encode(text).unwrap_or_else(|| text.bytes().filter(u8::is_ascii).collect())
 }
 
@@ -286,6 +339,36 @@ fn lake_erie_map() -> M3dMap {
     }
 }
 
+/// A conquest battle: a green field with a low hill on the defender's side; the attacker's
+/// regiments in the west, the defender's in the east, each regiment a block of 3 x 2.
+fn conquest_map(b: &crate::conquest::Battle) -> M3dMap {
+    let setup = crate::ui::setup::BlankSetup { hill: Some((10_200, 7_680, 1_400, 60)), ..Default::default() };
+    let mut map = crate::blank_map::build(&setup);
+    let mut units = regiments(0, crate::conquest::Faction::Britain, b.attackers, 5_200.0, 64);
+    units.extend(regiments(1, b.enemy, b.defenders, 10_000.0, 192));
+    map.units = units;
+    map.mission_dll = Some(String::new());
+    map
+}
+
+/// `count` regiments of `faction` in a column of blocks around `x`.
+fn regiments(owner: u8, faction: crate::conquest::Faction, count: u8, x: f64, direction: u8) -> Vec<Unit> {
+    let count = count.clamp(1, crate::conquest::MAX_REGIMENTS);
+    let mut out = Vec::new();
+    for r in 0..count {
+        // Two lines of five regiments at most.
+        let (col, row) = (f64::from(r / 5), f64::from(r % 5));
+        let rows = f64::from(count.min(5));
+        let by = 7_680.0 + (row - (rows - 1.0) / 2.0) * 360.0;
+        let bx = if owner == 0 { x - col * 300.0 } else { x + col * 300.0 };
+        for (i, name) in faction.regiment().iter().enumerate() {
+            let (dx, dy) = ((i / 3) as f64 * 70.0, (i % 3) as f64 * 70.0 - 70.0);
+            out.push(ship(owner, name, if owner == 0 { bx - dx } else { bx + dx }, by + dy, direction));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,7 +376,7 @@ mod tests {
     #[test]
     fn ids_round_trip() {
         for m in AcrMission::ALL {
-            assert_eq!(AcrMission::from_id(m.id()), Some(m));
+            assert_eq!(AcrMission::from_id(&m.id()), Some(m));
         }
         assert_eq!(AcrMission::from_id("nope"), None);
     }
