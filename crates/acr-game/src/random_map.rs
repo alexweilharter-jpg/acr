@@ -31,10 +31,10 @@ pub fn menu_nations(nations_txt: &[u8], ai_dat: Option<&[u8]>) -> Vec<(String, V
         .map(|d| acr_mapgen::parse_ai_nations(d).into_iter().map(|(id, _)| id.to_ascii_uppercase()).collect())
         .unwrap_or_default();
     let lines = nations_txt.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l).trim_ascii());
-    let entries = lines.filter_map(|l| {
+    let entries = lines.map(|l| {
         let space = l.iter().position(|&b| b == b' ').unwrap_or(l.len());
         let id = String::from_utf8_lossy(&l[..space]).trim_start_matches('#').to_ascii_uppercase();
-        Some((id, l.get(space + 1..).unwrap_or_default().trim_ascii().to_vec(), l.is_empty()))
+        (id, l.get(space + 1..).unwrap_or_default().trim_ascii().to_vec(), l.is_empty())
     });
     if rows.is_empty() {
         return entries
