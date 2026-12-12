@@ -1037,6 +1037,18 @@ impl Dialog {
             && let Kind::ScrollBar(bar) = &mut self.widgets[sb].kind
         {
             bar.pos = (bar.pos + rows * UNITS_PER_ROW).clamp(0, bar.max.max(0));
+        } else if self.modal.is_none() {
+            // Widgets a scroll bar moves (the random map's option rows): one step per notch
+            // while the mouse is over one of them inside its clip window.
+            let owner = self.widgets.iter().find_map(|w| {
+                let sb = w.scroll_owner?;
+                (w.visible && w.clip.contains(p) && w.rect.offset(0, self.owner_dy(w)).contains(p)).then_some(sb)
+            });
+            if let Some(sb) = owner
+                && let Kind::ScrollBar(bar) = &mut self.widgets[sb].kind
+            {
+                bar.pos = (bar.pos + rows * bar.step.max(1)).clamp(0, bar.max.max(0));
+            }
         }
         self.sync_scrolls();
     }
@@ -1780,6 +1792,14 @@ mod tests {
         }
         assert_eq!(d.press([12.0, 12.0]).chosen, Some(1));
         assert_eq!(d.press([12.0, 42.0]).chosen, None);
+        // The wheel over a scrolled row moves its bar by the bar's step.
+        if let Kind::ScrollBar(b) = &mut d.widgets[bar].kind {
+            b.step = 10;
+        }
+        d.mouse = Some([12.0, 12.0]);
+        d.wheel(1.0);
+        let Kind::ScrollBar(b) = &d.widgets[bar].kind else { unreachable!() };
+        assert_eq!(b.pos, 20);
     }
 
     #[test]
