@@ -134,7 +134,11 @@ impl MissionLink {
             local_player,
             fog: None,
             fog_tick: None,
-            open_fog: matches!(setup.kind, GameKind::Blank(_)),
+            open_fog: match &setup.kind {
+                GameKind::Blank(_) => true,
+                GameKind::RandomMap(m) => m.no_fog,
+                _ => false,
+            },
             viewer: setup.local_player as u8,
             difficulty: per_nation,
             scripts: None,

@@ -52,7 +52,7 @@ pub enum MapSize {
 }
 
 /// Settings of the random map generator, as indices into the menu's choices.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RandomMapSetup {
     pub seed: u32,
     /// `INTF_CROOM_O0` Landschaftstyp: map style from `Terrain\Res.dat`.
@@ -69,6 +69,32 @@ pub struct RandomMapSetup {
     /// The `AI\AI.DAT` row of each nation of `TEXT\NATIONS.TXT`, matched by nation id
     /// ([`crate::random_map::ai_nations`]); empty for the original's fixed order.
     pub ai_nations: Vec<Option<u8>>,
+    /// `GMTP_TP1` Startoptionen: 0 the default 18 peasants, else `Data\Start<n>.dat` (1 army,
+    /// 2 big army, 3 extensive army, 4 army of peasants); digit 0 of the map name's options.
+    pub start_units: usize,
+    /// `GMTP_TP2` Kriegsnebel: index 1 reveals the whole map for the local player.
+    pub no_fog: bool,
+    /// `GMTP_TP4` Friedenszeit: index into `acr_mapgen::PEACE_TIMES` (digit 3).
+    pub peace: usize,
+}
+
+impl Default for RandomMapSetup {
+    /// ACR's fixed choices before the menu passed them on: big army, 20 minutes peace.
+    fn default() -> Self {
+        Self {
+            seed: 0,
+            landscape: 0,
+            ground: 0,
+            resources: 0,
+            minerals: 0,
+            size: MapSize::default(),
+            climate: 0,
+            ai_nations: Vec::new(),
+            start_units: 2,
+            no_fog: false,
+            peace: 2,
+        }
+    }
 }
 
 /// The blank test field of the driver (`docs/testing.md`, "The blank field"): a map built in

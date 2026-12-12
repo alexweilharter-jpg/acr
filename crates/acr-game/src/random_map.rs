@@ -16,9 +16,9 @@ use crate::ui::setup::{MapSize, RandomMapSetup};
 /// PUEBLO SIU.
 const AI_NATION: [u8; 12] = [1, 0, 4, 8, 2, 6, 9, 10, 3, 7, 5, 11];
 
-/// Game options of the map name: start units of `Data\Start2.dat`, 20 minutes peace
-/// (digits as in the original's saved random maps).
-const OPTIONS: u32 = 5_002_012;
+/// Game options of the map name without the menu's choices: digit 6 as in the original's
+/// saved random maps. Digit 0 start units, 1 fog, 3 peace time come from the menu.
+const OPTIONS: u32 = 5_000_000;
 
 /// The nations of the random map menu: nation id (without the `#`) and menu name.
 ///
@@ -86,7 +86,10 @@ pub fn settings(map: &RandomMapSetup, setup: &GameSetup) -> Settings {
         minerals: byte(map.minerals),
         climate: byte(map.climate),
         nations,
-        options: OPTIONS,
+        options: OPTIONS
+            + map.start_units.min(9) as u32
+            + 10 * u32::from(map.no_fog)
+            + 1000 * map.peace.min(9) as u32,
     }
 }
 
@@ -191,6 +194,9 @@ mod tests {
         let s = settings(&map, &setup);
         assert_eq!((s.size, s.shape, s.landscape, s.climate), (2, 0, 4, 3));
         assert_eq!(s.nations[..3], [Some(8), None, Some(0)]);
+        assert_eq!(s.options, 5_002_002, "default: big army, 20 minutes peace");
+        let map = RandomMapSetup { start_units: 0, no_fog: true, peace: 5, ..map };
+        assert_eq!(settings(&map, &setup).options, 5_005_010);
     }
 
     #[test]

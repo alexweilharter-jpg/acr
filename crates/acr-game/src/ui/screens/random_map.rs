@@ -82,6 +82,9 @@ impl ResDat {
     }
 }
 
+/// Index of the first `GMTP_TP*` row among the option rows (after the five map rows).
+const GMTP: usize = 5;
+
 struct Row {
     control: WidgetId,
     nation: WidgetId,
@@ -168,6 +171,9 @@ impl RandomMap {
                     (Some(n), Some(a)) => crate::random_map::ai_nations(&n, &a),
                     _ => Vec::new(),
                 },
+                start_units: d.combo(self.options[GMTP]).cur,
+                no_fog: d.combo(self.options[GMTP + 1]).cur == 1,
+                peace: d.combo(self.options[GMTP + 3]).cur,
             }),
             players,
             local_player: 0,
@@ -268,9 +274,11 @@ impl Screen for RandomMap {
                 0,
             ),
         ];
+        // Peace time defaults to 20 minutes, as ACR's random maps had before the menu chose it.
+        let gmtp_defaults = [0, 0, 0, 2, 0, 0, 0];
         for (k, count) in gmtp_counts.iter().enumerate() {
             let lines = (0..*count).map(|j| texts.get(&format!("@GMTP_TP{}_0{j}", k + 1)).to_vec()).collect();
-            rows.push((texts.get(&format!("GMTP_TP{}", k + 1)).to_vec(), lines, 0));
+            rows.push((texts.get(&format!("GMTP_TP{}", k + 1)).to_vec(), lines, gmtp_defaults[k]));
         }
         rows.push((
             texts.get("INTF_CROOM_O5").to_vec(),

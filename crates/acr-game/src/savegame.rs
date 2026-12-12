@@ -35,6 +35,8 @@
 //!              6 nature (#429): group code (2 bytes), index, x, y
 //!              7 ground (#430): x, y, radius, tool (0 raise, 1 lower, 2 flatten: height; 3 texture:
 //!                number; 4 water, 5 land)
+//! random map options (version 6): start units | no fog | peace time (zero for other games;
+//!              saves of version 5 had big army and 20 minutes)
 //! ```
 //!
 //! The editor's inputs ([`EditorInput`]) change the world between two ticks like a
@@ -59,7 +61,7 @@ use crate::ui::setup::{BlankSetup, Control, Difficulty, Ground, MapSize, Mission
 use crate::ui::{GameKind, GameSetup};
 
 const MAGIC: &[u8; 4] = b"ACRS";
-const VERSION: u64 = 5;
+const VERSION: u64 = 6;
 /// Older saves hold object type numbers of the catalog before it followed `NATIONS.LST`
 /// (#473); they would replay with the wrong types, so they are refused.
 const OLDEST_VERSION: u64 = 5;
@@ -257,6 +259,13 @@ impl SaveGame {
             last = *tick;
             w.input(input);
         }
+        let (start, fog, peace) = match &self.setup.kind {
+            GameKind::RandomMap(m) => (m.start_units, m.no_fog, m.peace),
+            _ => (0, false, 0),
+        };
+        w.u(start as u64);
+        w.u(u64::from(fog));
+        w.u(peace as u64);
         w.0
     }
 
@@ -326,6 +335,12 @@ impl SaveGame {
             for _ in 0..n {
                 t = t.checked_add(r.u()?).ok_or(err("tick overflow"))?;
                 editor.push((t, r.input()?));
+            }
+        }
+        if version >= 6 {
+            let (start, fog, peace) = (r.small()?, r.u()? != 0, r.small()?);
+            if let GameKind::RandomMap(m) = &mut setup.kind {
+                (m.start_units, m.no_fog, m.peace) = (start, fog, peace);
             }
         }
         if r.pos != data.len() {
@@ -841,7 +856,7 @@ impl<'a> Reader<'a> {
                     minerals,
                     size,
                     climate,
-                    ai_nations: Vec::new(),
+                    ..Default::default()
                 })
             }
             2 => {
@@ -983,7 +998,14 @@ mod tests {
 
     fn setup() -> GameSetup {
         GameSetup {
-            kind: GameKind::RandomMap(RandomMapSetup { seed: 12345, size: MapSize::Large, ..Default::default() }),
+            kind: GameKind::RandomMap(RandomMapSetup {
+                seed: 12345,
+                size: MapSize::Large,
+                start_units: 4,
+                no_fog: true,
+                peace: 7,
+                ..Default::default()
+            }),
             players: vec![
                 PlayerSetup { name: b"Gr\xfcn".to_vec(), nation: 3, color: 1, team: 0, control: Control::Human },
                 PlayerSetup {
@@ -1201,13 +1223,16 @@ mod tests {
             ..save.clone()
         };
         let mut bad = fight.encode();
-        *bad.last_mut().unwrap() = 4;
+        // The last editor byte comes before the three random map options.
+        let n = bad.len() - 4;
+        bad[n] = 4;
         assert!(SaveGame::decode(&bad).is_err());
         // A damaged input tag is refused.
         let one =
             SaveGame { log: Log { editor: vec![(0, EditorInput::ReloadGuns)], ..Log::default() }, ..save.clone() };
         let mut bad = one.encode();
-        *bad.last_mut().unwrap() = 99;
+        let n = bad.len() - 4;
+        bad[n] = 99;
         assert!(SaveGame::decode(&bad).is_err());
     }
 
@@ -1256,7 +1281,7 @@ mod tests {
             groups: Vec::new(),
         };
         let mut bytes = save.encode();
-        assert_eq!(bytes[4], 5);
+        assert_eq!(bytes[4], 6);
         assert_eq!(SaveGame::decode(&bytes).unwrap(), save);
         bytes[4] = 4;
         assert!(SaveGame::decode(&bytes).is_err());
