@@ -109,7 +109,11 @@ pub struct RandomMap {
 impl RandomMap {
     fn nations(ctx: &Ctx) -> Vec<Vec<u8>> {
         let Some(data) = ctx.lib.bytes(NATIONS) else { return Vec::new() };
-        crate::random_map::menu_nations(&data).into_iter().map(|(_, name)| name).take(MAX_NATIONS).collect()
+        crate::random_map::menu_nations(&data, ctx.lib.bytes(AI_DAT).as_deref())
+            .into_iter()
+            .map(|(_, name)| name)
+            .take(MAX_NATIONS)
+            .collect()
     }
 
     fn set_team_text(&mut self, ctx: &Ctx, row: usize) {

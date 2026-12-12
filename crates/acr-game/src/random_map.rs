@@ -20,27 +20,44 @@ const AI_NATION: [u8; 12] = [1, 0, 4, 8, 2, 6, 9, 10, 3, 7, 5, 11];
 /// (digits as in the original's saved random maps).
 const OPTIONS: u32 = 5_002_012;
 
-/// The playable nations of `TEXT\NATIONS.TXT` (the lines before `#NEUTRAL`): nation id
-/// without the `#` and the menu name.
-pub fn menu_nations(nations_txt: &[u8]) -> Vec<(String, Vec<u8>)> {
-    nations_txt
-        .split(|&b| b == b'\n')
-        .map(|l| l.strip_suffix(b"\r").unwrap_or(l).trim_ascii())
-        .take_while(|l| !l.starts_with(b"#NEUTRAL"))
-        .filter_map(|l| {
-            let space = l.iter().position(|&b| b == b' ')?;
-            let id = String::from_utf8_lossy(&l[..space]).trim_start_matches('#').to_ascii_uppercase();
-            Some((id, l[space + 1..].trim_ascii().to_vec()))
-        })
+/// The nations of the random map menu: nation id (without the `#`) and menu name.
+///
+/// The original lists the lines of `TEXT\NATIONS.TXT` before `#NEUTRAL`. Fight Back puts
+/// `#NEUTRAL`, `#TESCOCO` and `#NEW` among its nations and adds the new ones behind them, so
+/// with `AI\AI.DAT` at hand the menu holds the entries of the nation block (up to the first
+/// empty line) that have a generator row; for American Conquest 1.46 both give the same 12.
+pub fn menu_nations(nations_txt: &[u8], ai_dat: Option<&[u8]>) -> Vec<(String, Vec<u8>)> {
+    let rows: Vec<String> = ai_dat
+        .map(|d| acr_mapgen::parse_ai_nations(d).into_iter().map(|(id, _)| id.to_ascii_uppercase()).collect())
+        .unwrap_or_default();
+    let lines = nations_txt.split(|&b| b == b'\n').map(|l| l.strip_suffix(b"\r").unwrap_or(l).trim_ascii());
+    let entries = lines.map(|l| {
+        let space = l.iter().position(|&b| b == b' ').unwrap_or(l.len());
+        let id = String::from_utf8_lossy(&l[..space]).trim_start_matches('#').to_ascii_uppercase();
+        (id, l.get(space + 1..).unwrap_or_default().trim_ascii().to_vec(), l.is_empty())
+    });
+    if rows.is_empty() {
+        return entries
+            .filter(|(_, _, empty)| !empty)
+            .take_while(|(id, _, _)| id != "NEUTRAL")
+            .filter(|(_, name, _)| !name.is_empty())
+            .map(|(id, name, _)| (id, name))
+            .collect();
+    }
+    entries
+        .skip_while(|(_, _, empty)| *empty)
+        .take_while(|(_, _, empty)| !empty)
+        .filter(|(id, _, _)| rows.contains(id))
+        .map(|(id, name, _)| (id, name))
         .collect()
 }
 
-/// For each nation of `TEXT\NATIONS.TXT`, its row in `AI\AI.DAT` (whose first word is the
-/// same nation id), so nations added to both files (Fight Back, `acr_formats::nation_recipe`)
-/// reach the generator. `None` if `AI.DAT` has no such row.
+/// For each nation of [`menu_nations`], its row in `AI\AI.DAT` (whose first word is the same
+/// nation id), so nations added to both files (Fight Back) reach
+/// the generator. `None` if `AI.DAT` has no such row.
 pub fn ai_nations(nations_txt: &[u8], ai_dat: &[u8]) -> Vec<Option<u8>> {
     let rows = acr_mapgen::parse_ai_nations(ai_dat);
-    menu_nations(nations_txt)
+    menu_nations(nations_txt, Some(ai_dat))
         .iter()
         .map(|(id, _)| rows.iter().position(|(r, _)| r.eq_ignore_ascii_case(id)).and_then(|i| u8::try_from(i).ok()))
         .collect()
@@ -179,9 +196,11 @@ mod tests {
     #[test]
     fn nations_are_matched_by_id() {
         use crate::ui::setup::GameKind;
-        let txt = b"#MAY Maya\r\n#SPAIN Spanien\r\n#SWEDEN Schweden\r\n#NEUTRAL Neutral\r\n#X y\r\n";
-        let dat = b"3\r\nSPAIN 1 SpnKre(SP)\r\nMAY 1 MayKre(MA)\r\nSWEDEN 1 EngKre(SW)\r\n";
-        assert_eq!(menu_nations(txt)[2], ("SWEDEN".to_owned(), b"Schweden".to_vec()));
+        let txt = b"#MAY Maya\r\n#SPAIN Spanien\r\n#NEUTRAL Neutral\r\n#SWEDEN Schweden\r\n\r\n#SOSNI Pine\r\n";
+        let dat = b"3 3\r\nSPAIN 1 SpnKre(SP)\r\nMAY 1 MayKre(MA)\r\nSWEDEN 1 EngKre(SW)\r\n";
+        assert_eq!(menu_nations(txt, Some(dat))[2], ("SWEDEN".to_owned(), b"Schweden".to_vec()));
+        assert_eq!(menu_nations(txt, Some(dat)).len(), 3);
+        assert_eq!(menu_nations(txt, None).len(), 2);
         let rows = ai_nations(txt, dat);
         assert_eq!(rows, [Some(1), Some(0), Some(2)]);
         let mut map = RandomMapSetup { ai_nations: rows, ..Default::default() };
