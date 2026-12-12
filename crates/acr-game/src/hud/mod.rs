@@ -438,6 +438,18 @@ pub struct View {
     pub market: Option<(Option<i32>, Option<i32>)>,
     /// The game is paused: the touch top bar's pause plaque shows a play glyph.
     pub paused: bool,
+    /// The lines over the minimap (0x4c0a40): the game clock and the players by score.
+    pub scores: Option<MinimapScores>,
+}
+
+/// What the original writes over the top left corner of the minimap (0x4c0a40, after the
+/// map): the game time with the peace time left (`TMMS_NOPT`, `TMMS_PT`), and above it one
+/// row per player, 14 pixels apart, with a colour square and `%s (%s)`: name and score.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MinimapScores {
+    pub clock: Vec<u8>,
+    /// Colour (0..8), the text, and whether the player is out (struck through, 0x444af2).
+    pub rows: Vec<(u8, Vec<u8>, bool)>,
 }
 
 /// What the game should do after input on the interface.
@@ -1274,6 +1286,32 @@ impl Hud {
 
     /// The map image in `image`, its frame in `out`; the camera and the formation mark, which
     /// change on their own, in `over`.
+    /// The clock and the score rows over the minimap at `(x, y)` (0x4c0a40: `0xc07180`,
+    /// `0xc07184`): text with a shadow 2 px to the lower right, the clock's top at `y − 26`,
+    /// the rows from `y − 26 − 14·n`; per row three squares in the player's colours (8, 6
+    /// and 4 px, 0x40121a, 0x476fce) at `x + 1..`, the text at `x + 18` and a line through
+    /// it at `+ 8` for a player who is out.
+    fn draw_scores(ctx: &Ctx, palette: &Palette, s: &MinimapScores, x: i32, y: i32, out: &mut Vec<Draw>) {
+        let text = |out: &mut Vec<Draw>, t: &[u8], tx: i32, ty: i32| {
+            out.push(Draw::game_text(font::SMALL_BLACK1, t, tx + 2, ty + 2));
+            out.push(Draw::game_text(font::SMALL_WHITE, t, tx, ty));
+        };
+        text(out, &s.clock, x, y - 26);
+        let mut ry = y - 26 - 14 * s.rows.len() as i32;
+        for (c, t, out_of_game) in &s.rows {
+            let base = color::PLAYER + 4 * (c % 8);
+            for (size, add, d) in [(8, 3u8, 3), (6, 1, 4), (4, 0, 5)] {
+                out.push(Draw::fill(palette_rgba(palette, base + add), Rect::new(x + 6 - d, ry + d, size, size)));
+            }
+            text(out, t, x + 18, ry);
+            if *out_of_game {
+                let w = ctx.fonts.width(ctx.lib, font::SMALL_WHITE, t);
+                out.push(Draw::fill(palette_rgba(palette, base), Rect::new(x - 1, ry + 8, w + 21, 1)));
+            }
+            ry += 14;
+        }
+    }
+
     fn draw_minimap(
         &self,
         ctx: &Ctx,
@@ -1292,6 +1330,9 @@ impl Hud {
         outline(out, Rect { x0: r.x0 - 1, y0: r.y0 - 1, x1: r.x1 + 1, y1: r.y1 + 1 }, inner);
         outline(out, Rect { x0: r.x0 - 2, y0: r.y0 - 2, x1: r.x1 + 2, y1: r.y1 + 2 }, outer);
         border(ctx, out, r.x0 - 2, r.y0 - 2, r.x1 + 1, r.y1 + 1, BOX_CORNERS);
+        if let Some(scores) = &view.scores {
+            Self::draw_scores(ctx, palette, scores, r.x0, r.y0, over);
+        }
         // The formation of the army icon under the mouse (0x606500 sets 0x66a8e8, 0x4c107f
         // draws): an octagon in `GetPaletteColor(255, 255, 0)` around its members' mean
         // position.

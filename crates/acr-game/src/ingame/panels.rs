@@ -232,6 +232,44 @@ impl InGame {
         out
     }
 
+    /// The clock and the players by score over the minimap (0x4c0a40). In a mission only
+    /// the clock: the other players have no names there (as on the forces page).
+    pub(super) fn minimap_scores(&self, ctx: &Ctx) -> Option<hud::MinimapScores> {
+        let world = self.world.as_ref()?;
+        let secs = (world.tick.0 / u64::from(acr_sim::ORIGINAL_TICKS_PER_SECOND)) as i32;
+        let hms = |s: i32| [s / 3600, s / 60 % 60 / 10, s / 60 % 10, s % 60 / 10, s % 10];
+        let mut args: Vec<i32> = hms(secs).to_vec();
+        // `[%d]`: the original's value there (0x934700 + 0xc05344) / 25 is not traced; ACR
+        // shows the game speed in ticks per second.
+        args.push(acr_sim::ORIGINAL_TICKS_PER_SECOND as i32);
+        let id = if world.peace.active() {
+            args.extend(hms(world.peace.left.max(0)));
+            "TMMS_PT"
+        } else {
+            "TMMS_NOPT"
+        };
+        let clock = printf_d(ctx.texts.get(id), &args);
+        let mut rows = Vec::new();
+        if !matches!(self.setup.kind, crate::ui::GameKind::Mission(_)) {
+            let mut players: Vec<(u8, Vec<u8>)> = self
+                .setup
+                .players
+                .iter()
+                .map(|p| (p.color, p.name.clone()))
+                .filter(|p| self.stats.present[usize::from(p.0.min(7))])
+                .collect();
+            let score = |n: u8| self.stats.score[usize::from(n.min(7))];
+            players.sort_by_key(|p| -score(p.0));
+            for (color, name) in players {
+                let alive = world.units.iter().any(|u| u.owner == color && u.living());
+                let mut text = name;
+                text.extend_from_slice(format!(" ({:.2})", score(color) as f64 / 100.0).as_bytes());
+                rows.push((color, text, !alive));
+            }
+        }
+        Some(hud::MinimapScores { clock, rows })
+    }
+
     /// Tab 0 (0x4cbde0): the players in the game, best team and player first, each with
     /// its colour plate, name and score (`INFO_G2`, `INFO_G1`, both the score / 100).
     fn forces_page(&self, ctx: &Ctx, x: i32, y: i32, out: &mut Vec<Draw>) -> i32 {
@@ -751,4 +789,29 @@ fn nation_name(ctx: &Ctx, id: &str) -> Option<String> {
         (w.len() >= 7 && w[6].trim_matches(|c| c == '(' || c == ')').eq_ignore_ascii_case(&code))
             .then(|| w[0].to_owned())
     })
+}
+
+/// `text` with each `%d` replaced by the next of `args` (missing ones as 0).
+fn printf_d(text: &[u8], args: &[i32]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut it = args.iter();
+    let mut i = 0;
+    while i < text.len() {
+        if text[i] == b'%' && text.get(i + 1) == Some(&b'd') {
+            out.extend_from_slice(it.next().copied().unwrap_or(0).to_string().as_bytes());
+            i += 2;
+        } else {
+            out.push(text[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod printf_tests {
+    #[test]
+    fn fills_the_numbers_in_order() {
+        assert_eq!(super::printf_d(b"Game time: %d:%d%d [%d]", &[1, 0, 5, 7]), b"Game time: 1:05 [7]".to_vec());
+    }
 }

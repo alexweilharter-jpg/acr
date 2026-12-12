@@ -655,6 +655,7 @@ impl InGame {
         view.fog = self.fog_mask();
         let shift = self.shift() + 9;
         view.dots = minimap_dots(world, player, &self.selected, shift);
+        view.scores = self.minimap_scores(ctx);
         let Some(data) = self.interface.hud.data(ctx) else { return view };
         // One icon per selected type of the free units, in selection order; its bar sums life
         // and MaxLife (OB+0x78/0x7a, 0x606e12), which building sections raise. Then one per
