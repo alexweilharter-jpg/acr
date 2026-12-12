@@ -708,7 +708,7 @@ shims! {
     };
     // Deterministic like GetTickCount: 16 ms (at 10 MHz) more on every call.
     "QueryPerformanceCounter" 1 |c, a| {
-        let n = c.p.calls.get("QueryPerformanceCounter").copied().unwrap_or(0) as u64;
+        let n = c.p.calls.get("QueryPerformanceCounter").copied().unwrap_or(0);
         c.mem.write_u64(a[0], 10_000_000 + 160_000 * n)?;
         Ok(1)
     };

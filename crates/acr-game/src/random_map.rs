@@ -86,10 +86,7 @@ pub fn settings(map: &RandomMapSetup, setup: &GameSetup) -> Settings {
         minerals: byte(map.minerals),
         climate: byte(map.climate),
         nations,
-        options: OPTIONS
-            + map.start_units.min(9) as u32
-            + 10 * u32::from(map.no_fog)
-            + 1000 * map.peace.min(9) as u32,
+        options: OPTIONS + map.start_units.min(9) as u32 + 10 * u32::from(map.no_fog) + 1000 * map.peace.min(9) as u32,
     }
 }
 
