@@ -2548,5 +2548,6 @@ nearest as before. The same search picks the next source when one is used up.
 - A mine (`PRODUCER`) is placed on its deposit even though the deposit's own `[LOCK]` cells
   cover the footprint; instead ACR refuses only a deposit that already carries a building
   (within 128 px). Without this, mines could never be placed (player and AI).
-- `find_point`: a builder takes the free `BUILDPOINT` farthest from the points other builders
-  of the same site already head for, then the nearest one, so a group spreads around the site.
+- The placement preview (`construction::site`) uses the same mine rule, else the click is refused.
+- `find_point`: a builder takes the nearest `BUILDPOINT` no other builder of the same site
+  heads for yet, so a group builds shoulder to shoulder instead of stacking on one point.

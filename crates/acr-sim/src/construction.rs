@@ -63,14 +63,7 @@ fn snap(t: &ObjectType, x: i32, y: i32) -> Pos {
 /// (`CheckMonstersInArea` 0x5133bc tests only units not allied with the player); the
 /// player's own units are moved out when the site is created.
 fn footprint_free(w: &World, player: u8, t: &ObjectType, pos: Pos) -> bool {
-    if t.economy.producer.is_some() {
-        // ACR: a mine stands on its deposit, whose own `[LOCK]` polygon covers a good part of
-        // the mine's footprint (Fight Back's `LT129`..`LT132`), so the lock test refused every
-        // mine. A mine is refused only where another building already stands.
-        if mine_taken(w, pos) {
-            return false;
-        }
-    } else if lock_cells(t, pos, &t.lock_points).iter().any(|&(cx, cy)| w.map.land.check_pt(cx, cy)) {
+    if !locks_free(w, t, pos) {
         return false;
     }
     let (bx, by) = base_cell(t, pos);
@@ -78,6 +71,17 @@ fn footprint_free(w: &World, player: u8, t: &ObjectType, pos: Pos) -> bool {
     let (xc, yc, r) = (((bx + cmx) << 8) + 128, ((by + cmy) << 8) + 128, (br + 15) << 8);
     let mask = w.nation_mask[usize::from(player) & 7];
     !w.units.iter().any(|u| u.living() && u.nmask & mask == 0 && u.owner != 7 && norma(u.pos.x - xc, u.pos.y - yc) < r)
+}
+
+/// The footprint's locks are free. ACR: a mine stands on its deposit, whose own `[LOCK]`
+/// polygon covers a good part of the mine's footprint (Fight Back's `LT129`..`LT132`), so the
+/// lock test refused every mine; a mine is refused only where another building already stands.
+fn locks_free(w: &World, t: &ObjectType, pos: Pos) -> bool {
+    if t.economy.producer.is_some() {
+        !mine_taken(w, pos)
+    } else {
+        !lock_cells(t, pos, &t.lock_points).iter().any(|&(cx, cy)| w.map.land.check_pt(cx, cy))
+    }
 }
 
 /// Another building (a site or finished) stands within 128 px of a mine's position.
@@ -131,7 +135,7 @@ pub fn site(w: &World, kind: TypeId, x: i32, y: i32) -> Option<Pos> {
         return None;
     }
     let pos = target(w, t, x, y)?;
-    (!lock_cells(t, pos, &t.lock_points).iter().any(|&(cx, cy)| w.map.land.check_pt(cx, cy))).then_some(pos)
+    locks_free(w, t, pos).then_some(pos)
 }
 
 /// `RESSUBST` (CreateObject 0x515b62): a mine placed within 64 px of a deposit of another
@@ -361,15 +365,13 @@ fn find_point(w: &World, b: usize, from: (i32, i32), builder: usize) -> Option<(
             _ => None,
         })
         .collect();
-    // Free points, farthest from every claimed point first (spreads the group evenly around
-    // the site), then nearest to the builder.
-    let gap = |p: (i32, i32)| claimed.iter().map(|c| norma(c.0 - p.0, c.1 - p.1)).min().unwrap_or(i32::MAX);
+    // Unclaimed points first, then the nearest one: the group stands shoulder to shoulder.
     t.economy
         .build_points
         .iter()
         .map(|&(x, y)| (bx + x, by + y))
         .filter(|&(cx, cy)| !w.map.land.check_bar(cx - 1, cy - 1, 3, 3))
-        .min_by_key(|&p| (std::cmp::Reverse(gap(p).min(64)), norma(p.0 - from.0, p.1 - from.1)))
+        .min_by_key(|&p| (claimed.contains(&p), norma(p.0 - from.0, p.1 - from.1)))
 }
 
 /// Whether building `b` of `owner` is unfinished or damaged (builders have work there).
