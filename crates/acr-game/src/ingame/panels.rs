@@ -251,11 +251,45 @@ impl InGame {
         let clock = printf_d(ctx.texts.get(id), &args);
         let mut rows = Vec::new();
         if !matches!(self.setup.kind, crate::ui::GameKind::Mission(_)) {
+            // Unnamed players: the local one by the profile's name, the computer's by nation
+            // (`TEXT\NATIONS.TXT`).
+            const KEYS: [&str; 20] = [
+                "#MAY",
+                "#SPAIN",
+                "#ENGLAND",
+                "#FRANCE",
+                "#USA",
+                "#INCAS",
+                "#ACTEC",
+                "#PUEBLO",
+                "#DELAVAR",
+                "#HURONI",
+                "#IROKEZ",
+                "#SIU",
+                "#NEUTRAL",
+                "#TESCOCO",
+                "#NEW",
+                "#HAIDA",
+                "#RUSSIA",
+                "#GERMANY",
+                "#HOLAND",
+                "#PORTUGAL",
+            ];
+            let own = self.own();
             let mut players: Vec<(u8, Vec<u8>)> = self
                 .setup
                 .players
                 .iter()
-                .map(|p| (p.color, p.name.clone()))
+                .map(|p| {
+                    let name = if !p.name.is_empty() {
+                        p.name.clone()
+                    } else if p.color == own {
+                        ctx.profile.borrow().name.clone()
+                    } else {
+                        KEYS.get(p.nation).map(|k| ctx.texts.get(k).to_vec()).unwrap_or_default()
+                    };
+                    (p.color, name)
+                })
                 .filter(|p| self.stats.present[usize::from(p.0.min(7))])
                 .collect();
             let score = |n: u8| self.stats.score[usize::from(n.min(7))];

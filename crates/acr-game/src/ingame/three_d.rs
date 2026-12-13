@@ -754,7 +754,14 @@ impl ThreeD {
 
     /// The 3D pass replaces the plain sprite pass.
     pub fn active(&self) -> bool {
-        self.models != Models::Off || self.free
+        self.models != Models::Off || self.free || self.ground_detailed || self.water_detailed
+    }
+
+    /// Whether the detailed ground is drawn: `ground=detailed`, also with the sprites of
+    /// `models=off` under the fixed camera (ACR, 2026-12: the material ground no longer
+    /// needs the models).
+    pub fn ground_on(&self) -> bool {
+        self.ground_detailed
     }
 
     /// The free camera's view of this frame, `None` with the fixed camera.
@@ -809,7 +816,7 @@ impl ThreeD {
 
     /// Asks for the detailed ground's textures once 3D mode shows it.
     fn request_ground(&mut self, request: &dyn Fn(&str)) {
-        if self.ground_requested || !self.ground_detailed || !self.active() {
+        if self.ground_requested || !self.ground_on() {
             return;
         }
         self.ground_requested = true;

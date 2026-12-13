@@ -444,9 +444,7 @@ impl InGame {
     /// Whether the detailed ground's marks are drawn (3D mode, `ground=detailed`, textures
     /// loaded).
     fn ground_marks_on(&self) -> bool {
-        self.three_d.active()
-            && self.three_d.ground_detailed
-            && self.renderer.as_ref().is_some_and(TerrainRenderer::has_materials)
+        self.three_d.ground_on() && self.renderer.as_ref().is_some_and(TerrainRenderer::has_materials)
     }
 
     /// Creates the renderer and uploads the map when both GPU and data are there.
@@ -1146,7 +1144,7 @@ impl InGame {
             renderer.zoomed = self.interface.hud.zoom;
             renderer.orbit = self.three_d.orbit();
             renderer.water_surface = self.three_d.draws_water(self.interface.hud.zoom);
-            renderer.detailed = self.three_d.active() && self.three_d.ground_detailed;
+            renderer.detailed = self.three_d.ground_on();
             if let Some(images) = self.three_d.take_ground() {
                 renderer.set_materials(device, queue, &images);
             }

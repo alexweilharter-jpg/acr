@@ -496,3 +496,9 @@ after about 20 minutes. Its cost is negligible: a few hundred instances at most.
   on the blank field), triplanar on steep slopes, and a skip below zoom 0.75. Then phase 2
   (the ground state texture with boot and hoof stamps and cannonball craters and furrows),
   then phase 3.
+
+**Without models (ACR fork, 2026-12).** `ThreeD::active` is now also true with
+`ground=detailed` or `water=detailed`, so the material ground and the detailed water draw
+under the fixed camera with the original sprites (`models=off`). The release workflow fetches
+the CC0 sets (`assets/ground/fetch_all.py`), packs them and ships them as
+`ACR\Models\ground\*.png` in the Windows zip.

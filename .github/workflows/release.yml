@@ -61,9 +61,22 @@ jobs:
           name: web
           path: AmericanConquest-web.zip
 
+  ground:
+    # The detailed ground's CC0 textures (docs/ground.md), packed into ACR/Models/ground.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pillow
+      - run: python3 -I assets/ground/fetch_all.py "$RUNNER_TEMP/src"
+      - run: python3 -I assets/ground/pack.py "$RUNNER_TEMP/src" ground-out 1024
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ground
+          path: ground-out/ground
+
   windows:
     name: windows ${{ matrix.arch }}
-    needs: [web, ui]
+    needs: [web, ui, ground]
     runs-on: windows-latest
     strategy:
       matrix:
@@ -89,6 +102,10 @@ jobs:
         with:
           name: web-bundle
           path: package/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: ground
+          path: package/ACR/Models/ground
       - run: |
           Copy-Item target/${{ matrix.target }}/release/AmericanConquest.exe package/
           Copy-Item target/${{ matrix.target }}/release/AmericanConquest-Web.exe package/
