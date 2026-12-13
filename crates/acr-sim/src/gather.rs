@@ -378,7 +378,17 @@ fn carry_home(w: &mut World, i: usize, kind: u8, dst: usize) -> bool {
     };
     let bt = catalog.get(base.kind);
     let (bx, by) = base_cell(bt, base.pos);
-    let (target, reach) = if let Some(&(x, y)) = bt.economy.born_points.last() {
+    // ACR: the nearest `BUILDPOINT` on the building's rim, so loaded peasants deliver on the
+    // side they come from instead of all queueing for the one `BORNPOINT` (0x4d34fd uses that).
+    let rim = bt
+        .economy
+        .build_points
+        .iter()
+        .map(|&(x, y)| (bx + x, by + y))
+        .min_by_key(|&(x, y)| norma(x - u.cell.0, y - u.cell.1));
+    let (target, reach) = if let Some(c) = rim {
+        (c, 5)
+    } else if let Some(&(x, y)) = bt.economy.born_points.last() {
         ((bx + x, by + y), 5)
     } else if !bt.economy.concentrator.is_empty() {
         let c = bt
