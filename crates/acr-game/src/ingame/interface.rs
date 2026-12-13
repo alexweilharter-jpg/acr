@@ -1032,7 +1032,8 @@ impl InGame {
             });
         }
         // Grouping (0x60755c): the `UN?GROUP` icon, without an outline.
-        if brigades.len() <= 12 && free == 0 {
+        // Only with formations selected: with nothing selected `grouping` found "all formed".
+        if !brigades.is_empty() && brigades.len() <= 12 && free == 0 {
             let selected: Vec<EntityId> = self.selected_units().map(|u| u.id).collect();
             let (frame, hint, group) = match grouping(world, own, &selected) {
                 Some(false) => (data.ungroup_icon, "CM_UNGRP", false),
@@ -3122,6 +3123,11 @@ impl InGame {
                 } else if ch == b'L' && mods.is_empty() {
                     if let Some(at) = self.cursor {
                         self.toggle_zoom(at);
+                    }
+                } else if ch == b'R' && mods.is_empty() {
+                    // ACR: R selects all idle peasants (the original has only the icon).
+                    if let Some(world) = &self.world {
+                        self.selected = idle(world, self.own(), false);
                     }
                 } else if ch == b'D' && mods.control_key() {
                     // Ctrl+D: slow/fast game mode (op 0x45); the simulation has one mode.

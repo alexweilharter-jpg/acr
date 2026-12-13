@@ -2534,3 +2534,11 @@ No game option writes it. How the map view draws the fog is in
 - The first move of a unit standing on a locked cell (0x538c4e) and the repulsion vector
   OB+0xd4/+0xd8 of the other motion variants.
 - Whether `LeftLeg` starts at 0 for map units (the first cycle then plays `#MOTION_R`).
+
+### ACR: spreading gatherers (not in the original)
+
+The original's `TakeResource` sends every peasant of a group to the source nearest the
+clicked point, where most of them stand idle. ACR's `gather::find_spread` skips sources
+whose gathering orders already name 2 peasants (trees and other map sources) or 4 (fields
+and carcasses) and takes the nearest free one within 6 rings of 128 px cells, else the
+nearest as before. The same search picks the next source when one is used up.
