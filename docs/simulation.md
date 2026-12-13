@@ -2542,3 +2542,11 @@ clicked point, where most of them stand idle. ACR's `gather::find_spread` skips 
 whose gathering orders already name 2 peasants (trees and other map sources) or 4 (fields
 and carcasses) and takes the nearest free one within 6 rings of 128 px cells, else the
 nearest as before. The same search picks the next source when one is used up.
+
+### ACR: mines and builders
+
+- A mine (`PRODUCER`) is placed on its deposit even though the deposit's own `[LOCK]` cells
+  cover the footprint; instead ACR refuses only a deposit that already carries a building
+  (within 128 px). Without this, mines could never be placed (player and AI).
+- `find_point`: a builder takes the free `BUILDPOINT` farthest from the points other builders
+  of the same site already head for, then the nearest one, so a group spreads around the site.

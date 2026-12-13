@@ -147,6 +147,9 @@ pub fn state(
         *objects.entry(group).or_default() += 1;
     }
     m.insert("map_objects".into(), json!(objects));
+    // Mine deposits: `[x, y, resource]`.
+    let deposits: Vec<[i32; 3]> = world.deposits.iter().map(|d| [d.x, d.y, d.resource as i32]).collect();
+    m.insert("deposits".into(), json!(deposits));
     let ended = g.mission_result().map(|w| if w { "won" } else { "lost" });
     m.insert("mission".into(), json!({"ended": ended, "objectives": g.has_objectives()}));
     if units {

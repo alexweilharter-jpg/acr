@@ -432,7 +432,12 @@ impl InGame {
         {
             world.battle_ai = 1 << 1;
         }
-        log::info!("world: {} units, {} map objects, {report:?}", world.units.len(), world.objects.len());
+        log::info!(
+            "world: {} units, {} map objects, {} deposits, {report:?}",
+            world.units.len(),
+            world.objects.len(),
+            world.deposits.len()
+        );
         let catalog = &world.catalog;
         self.objects.set_names((0..catalog.len()).map(|i| {
             let t = catalog.get(acr_sim::TypeId(i as u16));

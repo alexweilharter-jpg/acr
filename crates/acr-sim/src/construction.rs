@@ -63,8 +63,14 @@ fn snap(t: &ObjectType, x: i32, y: i32) -> Pos {
 /// (`CheckMonstersInArea` 0x5133bc tests only units not allied with the player); the
 /// player's own units are moved out when the site is created.
 fn footprint_free(w: &World, player: u8, t: &ObjectType, pos: Pos) -> bool {
-    let cells = lock_cells(t, pos, &t.lock_points);
-    if cells.iter().any(|&(cx, cy)| w.map.land.check_pt(cx, cy)) {
+    if t.economy.producer.is_some() {
+        // ACR: a mine stands on its deposit, whose own `[LOCK]` polygon covers a good part of
+        // the mine's footprint (Fight Back's `LT129`..`LT132`), so the lock test refused every
+        // mine. A mine is refused only where another building already stands.
+        if mine_taken(w, pos) {
+            return false;
+        }
+    } else if lock_cells(t, pos, &t.lock_points).iter().any(|&(cx, cy)| w.map.land.check_pt(cx, cy)) {
         return false;
     }
     let (bx, by) = base_cell(t, pos);
@@ -72,6 +78,13 @@ fn footprint_free(w: &World, player: u8, t: &ObjectType, pos: Pos) -> bool {
     let (xc, yc, r) = (((bx + cmx) << 8) + 128, ((by + cmy) << 8) + 128, (br + 15) << 8);
     let mask = w.nation_mask[usize::from(player) & 7];
     !w.units.iter().any(|u| u.living() && u.nmask & mask == 0 && u.owner != 7 && norma(u.pos.x - xc, u.pos.y - yc) < r)
+}
+
+/// Another building (a site or finished) stands within 128 px of a mine's position.
+fn mine_taken(w: &World, pos: Pos) -> bool {
+    w.units.iter().any(|u| {
+        u.alive && w.catalog.get(u.kind).building && norma((u.pos.x - pos.x) >> 4, (u.pos.y - pos.y) >> 4) < 128
+    })
 }
 
 /// `CheckMinePosition` (0x4d2100), called from 0x513b2c for a `PRODUCER` building (a mine):
@@ -329,16 +342,34 @@ fn t_kind(w: &World, b: usize) -> TypeId {
 }
 
 /// The free `BUILDPOINT` nearest to `from` (`FindPoint` 0x5233e4 with flags 7).
-fn find_point(w: &World, b: usize, from: (i32, i32)) -> Option<(i32, i32)> {
+///
+/// ACR: points that other builders of the same building already head for are taken last, so
+/// a group sent to build spreads around the site instead of crowding the nearest point (the
+/// whole group is ordered in one tick, before anyone stands on a point).
+fn find_point(w: &World, b: usize, from: (i32, i32), builder: usize) -> Option<(i32, i32)> {
     let bu = &w.units[b];
+    let target = bu.id;
     let t = w.catalog.get(bu.kind);
     let (bx, by) = base_cell(t, bu.pos);
+    let claimed: Vec<(i32, i32)> = w
+        .units
+        .iter()
+        .enumerate()
+        .filter(|&(j, u)| j != builder && u.living())
+        .filter_map(|(_, u)| match u.orders.last() {
+            Some(Order::Build { target: tg, point, .. }) if *tg == target => Some(*point),
+            _ => None,
+        })
+        .collect();
+    // Free points, farthest from every claimed point first (spreads the group evenly around
+    // the site), then nearest to the builder.
+    let gap = |p: (i32, i32)| claimed.iter().map(|c| norma(c.0 - p.0, c.1 - p.1)).min().unwrap_or(i32::MAX);
     t.economy
         .build_points
         .iter()
         .map(|&(x, y)| (bx + x, by + y))
         .filter(|&(cx, cy)| !w.map.land.check_bar(cx - 1, cy - 1, 3, 3))
-        .min_by_key(|&(cx, cy)| norma(cx - from.0, cy - from.1))
+        .min_by_key(|&p| (std::cmp::Reverse(gap(p).min(64)), norma(p.0 - from.0, p.1 - from.1)))
 }
 
 /// Whether building `b` of `owner` is unfinished or damaged (builders have work there).
@@ -356,7 +387,7 @@ pub fn build_obj(w: &mut World, i: usize, b: usize, prio: u8) -> bool {
     if !needs_work(w, b, u.owner) || prio < u.prio && !u.orders.is_empty() {
         return false;
     }
-    let Some(point) = find_point(w, b, u.cell) else { return false };
+    let Some(point) = find_point(w, b, u.cell, i) else { return false };
     let target = w.units[b].id;
     let u = &mut w.units[i];
     u.orders.clear();
@@ -384,7 +415,7 @@ pub fn build_link(w: &mut World, i: usize, target: EntityId, point: (i32, i32), 
     let u = &w.units[i];
     let d = norma(u.cell.0 - point.0, u.cell.1 - point.1);
     if d < 7 && w.map.land.check_pt(point.0, point.1) {
-        match find_point(w, b, u.cell) {
+        match find_point(w, b, u.cell, i) {
             Some(p) => {
                 if let Some(Order::Build { point, .. }) = w.units[i].orders.last_mut() {
                     *point = p;
