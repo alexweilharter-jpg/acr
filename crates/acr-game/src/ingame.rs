@@ -97,6 +97,8 @@ pub struct InGame {
     /// Commands for the next tick.
     commands: Vec<Command>,
     selected: Vec<EntityId>,
+    /// The clock of a selected building's blink.
+    blink_clock: web_time::Instant,
     /// Window position where the left button went down, while it is held.
     drag_from: Option<[f32; 2]>,
     /// Files to request from the platform; drained by [`InGame::take_requests`].
@@ -190,6 +192,7 @@ impl InGame {
             clock: FixedClock::new(ORIGINAL_TICKS_PER_SECOND, 4),
             commands: Vec::new(),
             selected: Vec::new(),
+            blink_clock: web_time::Instant::now(),
             drag_from: None,
             requests: RefCell::new(Vec::new()),
             sound_events: Vec::new(),
@@ -1089,6 +1092,7 @@ impl InGame {
         let yaw = self.three_d.orbit().map_or(0.0, |o| o.yaw);
         let turn = (yaw * 256.0 / std::f32::consts::TAU).round() as i32 as u8;
         let mut out = Vec::with_capacity(world.units.len());
+        let blink_on = (self.blink_clock.elapsed().as_millis() / 300) % 2 == 0;
         effects::field_sprites(world, &self.objects, self.three_d.active(), &mut out);
         // Units inside buildings are not drawn (`Hidden`).
         for u in world.units.iter().filter(|u| u.alive && u.inside_of.is_none() && !self.three_d.shows(u.id)) {
@@ -1112,6 +1116,8 @@ impl InGame {
             // corpse whose death counter passed 100 is drawn with `ShowGPTransparentLayers`
             // (0x506ed5, options 2 → 0x48e180): it fades soon after it fell.
             let transparent = (transparent && u.building) || u.death > CORPSE_FADE || self.three_d.ghost(u.id);
+            // A selected building blinks light, as in the original.
+            let bright = u.building && blink_on && self.selected.contains(&u.id);
             for (frame, (ox, oy), layer, row) in look.parts {
                 let sort = (y >> 1) + row;
                 out.push(SceneSprite {
@@ -1126,6 +1132,7 @@ impl InGame {
                     transparent,
                     mirrored: look.mirrored,
                     white: false,
+                    bright,
                 });
             }
         }

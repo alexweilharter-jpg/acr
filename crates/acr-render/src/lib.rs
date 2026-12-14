@@ -48,6 +48,8 @@ const TRANSPARENT: u32 = 0x100;
 /// Bit of an instance's kind that lightens with darkness levels instead of darkening
 /// (`AGEW_1W.GRD`, `sprite.wgsl`).
 const WHITE: u32 = 0x200;
+/// Kind bit of a lightened instance (a selected building blinking).
+const BRIGHT: u32 = 1024;
 
 /// Atlas page edge length. WebGL2 guarantees 2048.
 const PAGE_SIZE: u32 = 2048;
@@ -152,6 +154,8 @@ pub struct SpriteDraw {
     pub mirrored: bool,
     /// Darkness levels lighten instead (`WHITE` weapons, `AGEW_1W.GRD`).
     pub white: bool,
+    /// Drawn lightened (a selected building's blink, `BRIGHT`).
+    pub bright: bool,
     /// Depth (0..1) against 3D models, used by [`SpriteRenderer::render_depth`]; 0 otherwise.
     pub depth: f32,
     /// Share of black the fog of war adds (0..1): the free camera's world fog is drawn
@@ -399,7 +403,8 @@ impl SpriteRenderer {
                     src: [ax, ay, w, h],
                     kind: slot.kind as u32
                         | if sprite.transparent { TRANSPARENT } else { 0 }
-                        | if sprite.white { WHITE } else { 0 },
+                        | if sprite.white { WHITE } else { 0 }
+                        | if sprite.bright { BRIGHT } else { 0 },
                     param,
                     depth: sprite.depth.clamp(0.0, 1.0),
                     fog: sprite.fog.clamp(0.0, 1.0),

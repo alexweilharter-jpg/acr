@@ -1522,3 +1522,6 @@ for random maps.
 - The hint position of the main menu (`SmallWhiteFont` at (18, 701)) is unused because no
   main menu entry has a hint.
 - `ShowGP` with a negative frame (list highlight base -3) is assumed to draw nothing.
+
+**Selected buildings blink** (ACR, as the original): every 300 ms a selected building is drawn
+lightened (`BRIGHT` instance bit, 22 % towards white; shadows unchanged).

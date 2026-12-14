@@ -205,6 +205,7 @@ impl SpriteView {
             transparent: false,
             mirrored: false,
             white: false,
+            bright: false,
             depth: 0.0,
             fog: 0.0,
         };

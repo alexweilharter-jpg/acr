@@ -25,6 +25,8 @@ const TRANSPARENT: u32 = 256u;
 // Kind bit of darkness levels that lighten (`WHITE` in lib.rs): `AGEW_1W.GRD` row r moves a
 // colour about r / 62 of the way to white, half as far as `AGEW_1D.GRD` darkens.
 const WHITE: u32 = 512u;
+// Kind bit of a lightened instance (`BRIGHT` in lib.rs): a selected building blinking.
+const BRIGHT: u32 = 1024u;
 
 struct Instance {
     @location(0) dst: vec4<f32>,  // screen px: x, y, w, h
@@ -89,7 +91,12 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         discard;
     }
     let l = vec4<f32>(m.rgb / m.a, m.a);
-    let c = vec4<f32>(l.rgb * (1.0 - in.fog), l.a);
+    var rgb = l.rgb;
+    let k = in.kind & 255u;
+    if ((in.kind & BRIGHT) != 0u && k != KIND_SHADOW && k != KIND_SHADOW_LEVELS) {
+        rgb = mix(rgb, vec3<f32>(1.0, 1.0, 1.0), 0.22);
+    }
+    let c = vec4<f32>(rgb * (1.0 - in.fog), l.a);
     if ((in.kind & TRANSPARENT) != 0u) {
         return vec4<f32>(c.rgb, c.a * 0.5);
     }

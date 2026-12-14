@@ -334,6 +334,7 @@ impl Effects {
                         transparent: false,
                         mirrored: false,
                         white: false,
+                        bright: false,
                     };
                     out.push(FireLook { sprite, sound, unit: id });
                 }
@@ -405,6 +406,7 @@ pub fn projectile_sprites(
             transparent: veil,
             mirrored,
             white: wp.transparency == transparency::WHITE,
+            bright: false,
         });
     }
 }
@@ -448,6 +450,7 @@ pub fn ground_fire_sprites(world: &World, objects: &ObjectsView, out: &mut Vec<S
                 transparent: false,
                 mirrored: false,
                 white: false,
+                bright: false,
             });
         }
     }
@@ -475,6 +478,7 @@ pub fn field_sprites(world: &World, objects: &ObjectsView, flat: bool, out: &mut
             transparent: false,
             mirrored: false,
             white: false,
+            bright: false,
         });
     }
 }

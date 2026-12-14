@@ -61,6 +61,8 @@ pub struct SceneSprite {
     pub mirrored: bool,
     /// Darkness levels lighten (`WHITE` weapons).
     pub white: bool,
+    /// Drawn lightened (a selected building's blink).
+    pub bright: bool,
 }
 
 impl SceneSprite {
@@ -378,6 +380,7 @@ impl Scene {
                 transparent: false,
                 mirrored: false,
                 white: false,
+                bright: false,
             });
         }
         for u in map.units.iter().filter(|_| looks.is_some()) {
@@ -402,6 +405,7 @@ impl Scene {
                     transparent: false,
                     mirrored: look.mirrored,
                     white: false,
+                    bright: false,
                 });
             }
         }
@@ -986,6 +990,7 @@ impl SceneAtlas {
                 transparent: s.transparent,
                 mirrored: s.mirrored,
                 white: s.white,
+                bright: s.bright,
                 depth,
                 fog,
             });
@@ -1105,6 +1110,7 @@ mod tests {
             transparent: false,
             mirrored: false,
             white: false,
+            bright: false,
         }
     }
 
