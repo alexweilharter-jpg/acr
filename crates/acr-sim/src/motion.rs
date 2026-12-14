@@ -768,15 +768,19 @@ pub(crate) fn try_to_stand(u: &mut Unit, t: &ObjectType, rnd: &mut SyncRandom, r
     u.frame = 0;
 }
 
-/// `RemoveFools` (0x50e2f3, simplified): an idle friend standing in the wanted cell swaps
-/// places with the mover if it has been idle a while, otherwise it is sent to the nearest
-/// free cell. Enemies are left alone (combat is not simulated yet).
+/// `RemoveFools` (1.46 0x50e2f3; Fight Back 1.50 0x514b0a with the cell test 0x514518): every
+/// friend (`nmask`) in the 3 × 3 block of 128 px buckets around the wanted cell that overlaps
+/// it and is not dying is cleared out of the way. Whatever order it has does not matter:
+/// - one that has stood more than 20 ticks with the mover's size swaps places with the mover
+///   once its animation has finished (until then the mover waits);
+/// - any other is set at once onto the nearest free cell (rings of up to 8 cells, the
+///   original's `Rarr` tables approximated by square rings): no walk, it is shoved aside.
+///
+/// Enemies are left to `CheckMotionThroughEnemyAbility`.
 fn remove_fools(world: &mut World, mover_idx: usize, cell: (i32, i32)) {
-    let (owner, lx, me) = (world.units[mover_idx].owner, world.units[mover_idx].lx, world.units[mover_idx].id);
-    // Candidates from the 3 x 3 block of 128 px buckets around the cell (like the engine's
-    // MCount cells); the lowest index wins.
+    let (mask, lx, me) = (world.units[mover_idx].nmask, world.units[mover_idx].lx, world.units[mover_idx].id);
     let (bx, by) = (cell.0 >> 3, cell.1 >> 3);
-    let mut found: Option<usize> = None;
+    let mut found = Vec::new();
     for y in by - 1..=by + 1 {
         for x in bx - 1..=bx + 1 {
             for &j in world.buckets.get(x, y) {
@@ -785,50 +789,62 @@ fn remove_fools(world: &mut World, mover_idx: usize, cell: (i32, i32)) {
                 if o.alive
                     && !o.building
                     && o.id != me
+                    && o.death == 0
                     && !o.in_motion
-                    && o.owner == owner
-                    && o.orders.is_empty()
-                    && (o.cell.0 - cell.0).abs() < lx.max(o.lx)
-                    && (o.cell.1 - cell.1).abs() < lx.max(o.lx)
-                    && found.is_none_or(|f| j < f)
+                    && o.nmask & mask != 0
+                    && o.inside_of.is_none()
+                    && (2 * o.cell.0 + o.lx - (2 * cell.0 + lx)).abs() < o.lx + lx
+                    && (2 * o.cell.1 + o.lx - (2 * cell.1 + lx)).abs() < o.lx + lx
                 {
-                    found = Some(j);
+                    found.push(j);
                 }
             }
         }
     }
-    let Some(j) = found else { return };
-    if world.units[j].death != 0 {
-        return;
-    }
-    let finished = world.units[j].frame >= world.units[j].anim_frames - FRM_DEC;
-    if world.units[j].stand_time > 20 && world.units[j].lx == lx && finished {
-        let (a, b) = (mover_idx.min(j), mover_idx.max(j));
-        let (lo, hi) = world.units.split_at_mut(b);
-        let (p, q) = (&mut lo[a], &mut hi[0]);
-        std::mem::swap(&mut p.pos, &mut q.pos);
-        std::mem::swap(&mut p.cell, &mut q.cell);
-        std::mem::swap(&mut p.dir, &mut q.dir);
-        return;
-    }
+    found.sort_unstable();
+    found.dedup();
     let map = world.map.clone();
     let t = world.catalog.clone();
-    let m = layer(&map, t.get(world.units[j].kind));
-    let (cx, cy) = world.units[j].cell;
-    for r in 1..8i32 {
-        for dy in -r..=r {
-            for dx in -r..=r {
-                if dx.abs() != r && dy.abs() != r {
-                    continue;
-                }
-                let (x, y) = (cx + dx, cy + dy);
-                if !m.check_bar(x, y, 1, 1) && !world.occupancy.check_bar(x, y, 1, 1) {
-                    let pos = Pos::new(crate::path::cell_center(x, 1), crate::path::cell_center(y, 1));
-                    send_to(&mut world.units[j], pos, 0, true);
-                    return;
+    for j in found {
+        if world.units[j].stand_time > 20 && world.units[j].lx == lx {
+            if world.units[j].frame >= world.units[j].anim_frames - FRM_DEC {
+                let (a, b) = (mover_idx.min(j), mover_idx.max(j));
+                let (lo, hi) = world.units.split_at_mut(b);
+                let (p, q) = (&mut lo[a], &mut hi[0]);
+                std::mem::swap(&mut p.pos, &mut q.pos);
+                std::mem::swap(&mut p.cell, &mut q.cell);
+                std::mem::swap(&mut p.dir, &mut q.dir);
+            }
+            return;
+        }
+        let m = layer(&map, t.get(world.units[j].kind));
+        let (cx, cy) = world.units[j].cell;
+        let ol = world.units[j].lx;
+        world.occupancy.clr_bar(cx, cy, ol);
+        'rings: for r in 1..=8i32 {
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    let (x, y) = (cx + dx, cy + dy);
+                    // Not back into the mover's way.
+                    if (2 * x + ol - (2 * cell.0 + lx)).abs() < ol + lx
+                        && (2 * y + ol - (2 * cell.1 + lx)).abs() < ol + lx
+                    {
+                        continue;
+                    }
+                    if !m.check_bar(x, y, ol, ol) && !world.occupancy.check_bar(x, y, ol, ol) {
+                        let u = &mut world.units[j];
+                        u.cell = (x, y);
+                        u.pos = Pos::new(crate::path::cell_center(x, ol), crate::path::cell_center(y, ol));
+                        break 'rings;
+                    }
                 }
             }
         }
+        let (cx, cy) = world.units[j].cell;
+        world.occupancy.set_bar(cx, cy, ol);
     }
 }
 

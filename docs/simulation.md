@@ -2286,8 +2286,12 @@ No game option writes it. How the map view draws the fog is in
   (`MakeDiversionLink` 0x424957) do nothing; the other blocks (the city's attack code
   0x422d3d and 0x4391a9, the territory checks 0x45f65c/0x45f767) wait for the city's
   armies and the territories.
-- **`RemoveFools`.** Pushed friends get a `SendTo` to the nearest free cell (the original uses
-  its `Rarr` push tables). Enemies in the way are left to `CheckMotionThroughEnemyAbility`.
+- **`RemoveFools`** (followed in Fight Back 1.50: 0x514b0a, cell test 0x514518). Every friend
+  (nation mask) overlapping the wanted cell is cleared, whatever its order (working peasants
+  too): one idle for more than 20 ticks with the mover's size swaps places once its animation
+  ends; any other is set at once onto the nearest free cell. ACR searches square rings of up
+  to 8 cells instead of the `Rarr` tables (0x29ecf18 in 1.50, 8 rings). Enemies in the way are
+  left to `CheckMotionThroughEnemyAbility`.
 - **Animations.**
   - `#TRANS01`/`#TRANS10`, `BREAKANIMATION` and build animations are not modelled.
   - Units without `#MOTION_L` are treated as 1-frame cycles.
