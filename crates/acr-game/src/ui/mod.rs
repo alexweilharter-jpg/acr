@@ -634,6 +634,12 @@ impl Ui {
                 Action::LoadGame(save)
             }
             Nav::Start(setup) => {
+                // The random map menu's last choices, read back by the next one.
+                if let Some(text) = screens::random_map::take_last_choices()
+                    && let Err(e) = self.profiles.write(screens::random_map::LAST_CHOICES, text.as_bytes())
+                {
+                    log::warn!("random map choices not saved: {e}");
+                }
                 self.stack.clear();
                 self.stack.push(Entry { screen: Box::new(screens::loading::Loading::default()), built: false });
                 Action::StartGame(setup)

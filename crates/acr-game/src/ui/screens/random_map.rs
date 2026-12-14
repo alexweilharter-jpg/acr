@@ -133,6 +133,43 @@ impl RandomMap {
         }
     }
 
+    /// Sets the combos to the choices [`LAST_CHOICES`] holds (invalid entries are skipped).
+    fn restore(&mut self, text: &str) {
+        let d = &mut self.menu.d;
+        for line in text.lines() {
+            match line.split_once('=') {
+                Some(("options", v)) => {
+                    for (&c, n) in self.options.iter().zip(v.split(',')) {
+                        if let Ok(n) = n.parse::<usize>() {
+                            let combo = d.combo_mut(c);
+                            if n < combo.lines.len() {
+                                combo.cur = n;
+                            }
+                        }
+                    }
+                }
+                Some(("players", v)) => {
+                    for (i, (row, cn)) in self.rows.iter().zip(v.split(',')).enumerate() {
+                        let Some((c, n)) = cn.split_once(':') else { continue };
+                        for (w, x) in [(row.control, c), (row.nation, n)] {
+                            // The human's control box is the name field, not a combo.
+                            if i == 0 && w == row.control {
+                                continue;
+                            }
+                            if let Ok(x) = x.parse::<usize>() {
+                                let combo = d.combo_mut(w);
+                                if x < combo.lines.len() {
+                                    combo.cur = x;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn setup(&self, ctx: &Ctx) -> GameSetup {
         let d = &self.menu.d;
         let mut players = Vec::new();
@@ -155,6 +192,20 @@ impl RandomMap {
                 team: self.teams[i],
                 control,
             });
+        }
+        let options: Vec<String> = self.options.iter().map(|&c| d.combo(c).cur.to_string()).collect();
+        let rows: Vec<String> = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                // The human's row has its name field where the others have a control combo.
+                let control = if i == 0 { 0 } else { d.combo(r.control).cur };
+                format!("{control}:{}", d.combo(r.nation).cur)
+            })
+            .collect();
+        if let Ok(mut p) = PENDING.lock() {
+            *p = Some(format!("options={}\nplayers={}\n", options.join(","), rows.join(",")));
         }
         let seed =
             web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|t| t.as_millis() as u32).unwrap_or(0);
@@ -180,6 +231,17 @@ impl RandomMap {
             rules: Default::default(),
         }
     }
+}
+
+/// The profile store's file with the last random map choices: the option combos, then the
+/// player rows' control and nation combos, as `option=i,j,..` and `players=c:n,..`.
+pub const LAST_CHOICES: &str = "acr-randommap";
+
+static PENDING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The choices of the random map that is starting (taken once).
+pub fn take_last_choices() -> Option<String> {
+    PENDING.lock().ok()?.take()
 }
 
 fn random_below(n: usize, salt: usize) -> usize {
@@ -246,10 +308,10 @@ impl Screen for RandomMap {
             let color = m.d.add_gp_picture(ctx.lib, 355, y + 1, PLAYERLIST, i + 1);
             m.d.choose(color, COLOR_PARAM + i as i32);
             m.d.set_key(color, format!("color_{i}"));
-            let team = m.d.add_gp_picture(ctx.lib, 398, y + 5, PLAYERLIST, 10);
+            let team = m.d.add_gp_picture(ctx.lib, 442, y + 5, PLAYERLIST, 10);
             m.d.choose(team, TEAM_PARAM + i as i32);
             m.d.set_key(team, format!("team_{i}"));
-            let team_text = m.d.add_text(ctx.lib, ctx.fonts, 413, y + 2, b"X", font::F18Y3, Align::Center);
+            let team_text = m.d.add_text(ctx.lib, ctx.fonts, 457, y + 2, b"X", font::F18Y3, Align::Center);
             self.rows.push(Row { control, nation, color, team_text });
             self.colors.push(i as u8);
             self.teams.push(0);
@@ -328,6 +390,9 @@ impl Screen for RandomMap {
         m.d.set_key(cancel, "cancel");
         m.d.set_hint(cancel, texts.get("SOCANCEL"));
         m.d.ok_sound = Some(super::super::dialog::sound::START);
+        if let Some(text) = ctx.profiles.read(LAST_CHOICES) {
+            self.restore(&String::from_utf8_lossy(&text));
+        }
     }
 
     fn tick(&mut self, _ctx: &Ctx) -> Nav {
