@@ -2553,3 +2553,6 @@ and carcasses) and takes the nearest free one within 6 rings of 128 px cells, el
 - The placement preview (`construction::site`) uses the same mine rule, else the click is refused.
 - `find_point`: a builder takes the nearest `BUILDPOINT` no other builder of the same site
   heads for yet, so a group builds shoulder to shoulder instead of stacking on one point.
+- New units without a rally point: the original leaves each on the last born point, so a
+  batch stands on one spot. ACR sends each on to a free spot nearby (`FindUnitPosition`,
+  spots others walk to count as taken).

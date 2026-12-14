@@ -664,8 +664,18 @@ fn walk_out(w: &mut World, b: usize, i: usize, leaving: bool) {
         .collect();
     queue.push(Order::ClearUnlimited);
     let out = pts.last().map_or(first, |&p| corner(p, 0));
-    queue.push(Order::SendTo { cell: Unit::cell_of(out, u.lx), prio: SPAWN_PRIO });
+    let lx = u.lx;
+    queue.push(Order::SendTo { cell: Unit::cell_of(out, lx), prio: SPAWN_PRIO });
     queue.reverse();
+    if rally.is_none_or(|r| r.x <= 0) {
+        // ACR: without a rally point the original leaves every new unit on the last born
+        // point, where they stand on top of each other; each one steps on to a free spot
+        // nearby (`FindUnitPosition`, spots others walk to count as taken).
+        let kind = w.units[i].kind;
+        let (x, y) = find_position(w, kind, out, true);
+        queue.insert(0, Order::SendTo { cell: Unit::cell_of(Pos::new(x, y), lx), prio: SPAWN_PRIO });
+    }
+    let u = &mut w.units[i];
     u.orders = queue;
     u.prio = SPAWN_PRIO;
     if let Some(r) = rally.filter(|r| r.x > 0) {
@@ -749,6 +759,12 @@ fn building_at(w: &World, x: i32, y: i32) -> Option<usize> {
 /// random draw. A spot is free (0x513b2c) when it lies on the map, the unit's footprint is
 /// unlocked (0x50a60d) and no unit stands within the two radii plus 8 (0x50a495).
 pub fn find_unit_position(w: &mut World, kind: TypeId, at: Pos) -> (i32, i32) {
+    let spacing = w.rules.body_spacing;
+    find_position(w, kind, at, spacing)
+}
+
+/// [`find_unit_position`]; with `spacing` a spot another unit walks to counts as taken.
+fn find_position(w: &mut World, kind: TypeId, at: Pos, spacing: bool) -> (i32, i32) {
     let catalog = w.catalog.clone();
     let t = catalog.get(kind);
     let r2 = t.radius2 << 4;
@@ -756,7 +772,6 @@ pub fn find_unit_position(w: &mut World, kind: TypeId, at: Pos) -> (i32, i32) {
     let msx = 240 << w.map.shift;
     // Under body spacing a spot is also taken by a unit still walking to it (the units
     // trained one after another get distinct spots instead of all the first free one).
-    let spacing = w.rules.body_spacing;
     let free = |w: &World, x: i32, y: i32| {
         if x >> 9 <= 0 || y >> 9 <= 0 || x >> 9 >= msx || y >> 9 >= msx {
             return false;

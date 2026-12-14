@@ -465,3 +465,19 @@ fn a_mine_snaps_to_a_deposit_and_is_refused_elsewhere() {
     assert_eq!(site.pos, Pos::from_pixels(3000, 3000));
     assert_eq!(w.players[0].resources[WOOD], wood - 100);
 }
+
+#[test]
+fn new_units_without_rally_do_not_stack() {
+    let (mut w, kri, center) = endless_setup(4);
+    w.players[0].resources[FOOD] = 100_000;
+    for _ in 0..5 {
+        w.step(&[Command::Produce { player: 0, building: center, kind: kri, endless: false }]);
+    }
+    run(&mut w, 400);
+    let cells: Vec<(i32, i32)> = w.units.iter().filter(|u| u.kind == kri).map(|u| u.cell).collect();
+    assert_eq!(cells.len(), 5);
+    let mut d = cells.clone();
+    d.sort_unstable();
+    d.dedup();
+    assert_eq!(d.len(), 5, "{cells:?}");
+}
