@@ -148,6 +148,70 @@ pub fn find(w: &mut World, x: i32, y: i32, kind: u8) -> Option<usize> {
     None
 }
 
+/// ACR (not in the original): how many peasants share one source before others look for
+/// the next one. The original sends a whole group to the one source nearest the click, where
+/// most of them stand around it; ACR spreads them over the nearby sources.
+const TREE_WORKERS: usize = 2;
+const FIELD_WORKERS: usize = 4;
+/// Rings of 128 px cells searched for a free source; beyond them the nearest one is taken.
+const SPREAD_RINGS: i32 = 6;
+
+/// The peasants whose gathering order names source `k`, other than unit `except`.
+fn workers(w: &World, except: usize) -> std::collections::HashMap<usize, usize> {
+    let mut load = std::collections::HashMap::new();
+    for (j, u) in w.units.iter().enumerate() {
+        if j == except || !u.living() {
+            continue;
+        }
+        if let Some(Order::Gather { source: Some(k), .. }) = u.orders.last() {
+            *load.entry(*k).or_insert(0) += 1;
+        }
+    }
+    load
+}
+
+/// [`find`], but skipping sources that already have their share of peasants
+/// ([`TREE_WORKERS`], [`FIELD_WORKERS`] on fields): the nearest free source of `kind` to `(x,
+/// y)` within [`SPREAD_RINGS`] rings, else the nearest one as the original.
+pub fn find_spread(w: &mut World, x: i32, y: i32, kind: u8, except: usize) -> Option<usize> {
+    if x > 0 && y > 0 {
+        let load = workers(w, except);
+        let (cx, cy) = (x >> 7, y >> 7);
+        for r in 0..SPREAD_RINGS {
+            let mut ring: Vec<(i32, usize)> = Vec::new();
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if dx.abs() != r && dy.abs() != r {
+                        continue;
+                    }
+                    for &k in w.sources.cell(cx + dx, cy + dy) {
+                        let s = &w.sources.list[k as usize];
+                        if s.kind == kind {
+                            ring.push((norma(s.x - x, s.y - y), k as usize));
+                        }
+                    }
+                }
+            }
+            for (k, s) in w.sprites.iter().enumerate() {
+                if s.removed || ((s.x >> 7) - cx).abs().max(((s.y >> 7) - cy).abs()) != r {
+                    continue;
+                }
+                if w.sprite_char(s).and_then(|c| c.res_type) == Some(kind) {
+                    ring.push((norma(s.x - x, s.y - y), SPRITES + k));
+                }
+            }
+            ring.sort_unstable();
+            for (_, k) in ring {
+                let cap = if k >= SPRITES { FIELD_WORKERS } else { TREE_WORKERS };
+                if load.get(&k).copied().unwrap_or(0) < cap {
+                    return Some(k);
+                }
+            }
+        }
+    }
+    find(w, x, y, kind)
+}
+
 /// `DetermineResource` (0x4d3ef0): the type of the nearest source within 64 px of `(x, y)`,
 /// fields and carcasses included.
 pub fn determine(w: &World, x: i32, y: i32) -> Option<u8> {
@@ -185,7 +249,7 @@ pub fn take_resource_ord(w: &mut World, i: usize, x: i32, y: i32, kind: u8, prio
     if !u.active() || u.unlimited || prio < u.prio && !u.orders.is_empty() || entry.work == 0 {
         return false;
     }
-    let found = find(w, x, y, kind);
+    let found = find_spread(w, x, y, kind, i);
     if found.is_none() && ord != 1 {
         return false;
     }
@@ -234,7 +298,7 @@ pub fn gather_link(w: &mut World, i: usize, kind: u8, source_id: Option<usize>, 
     let current = source_id.filter(|&k| source(w, k).is_some_and(|s| s.kind == kind));
     let src = match current {
         Some(k) => k,
-        None => match find(w, at.0, at.1, kind) {
+        None => match find_spread(w, at.0, at.1, kind, i) {
             Some(k) => {
                 let s = source(w, k).expect("found");
                 if let Some(Order::Gather { source, at, .. }) = w.units[i].orders.last_mut() {
