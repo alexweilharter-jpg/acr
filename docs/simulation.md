@@ -2559,3 +2559,6 @@ and carcasses) and takes the nearest free one within 6 rings of 128 px cells, el
 - `CANBECAPTUREDWHENFREE` (most buildings): a finished building with nobody inside is taken
   by the capture rule like a `CAPTURE` object (`capture::run`).
 - `GEOLOGY` (town hall upgrade): the minimap shows every mine deposit as a white dot.
+- Computer players feed their `PEASANTCONVERTOR` barracks: for every non-peasant order in the
+  queue one free peasant (nearest, not building) is sent in (`aicity::feed_convertors`). The
+  AI DLLs never do it, so without this the AI trained no army.

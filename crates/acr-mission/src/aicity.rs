@@ -175,5 +175,76 @@ pub fn execute(st: &mut ScriptState, world: &mut World, nation: u8) {
         }
     }
     acr_sim::aiplace::process(world, nation, city.buildings_collector.is_some());
+    feed_convertors(world, nation);
     st.cities[usize::from(nation)] = city;
+}
+
+/// Fight Back's barracks (`PEASANTCONVERTOR`) turn a peasant inside into the soldier at the
+/// head of their queue. ACR: the computer player sends its nearest free peasant into each
+/// such building whose queue waits for one (the AI DLLs never do; without this the AI's
+/// barracks stand with full queues and it never trains an army).
+fn feed_convertors(world: &mut World, nation: u8) {
+    let catalog = world.catalog.clone();
+    let waiting: Vec<usize> = world
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| {
+            let bt = catalog.get(b.kind);
+            b.living()
+                && b.owner == nation
+                && b.building
+                && bt.economy.peasant_convertor
+                && b.stage >= world.max_stage(b)
+                && b.queue.first().is_some_and(|q| !catalog.get(q.kind).peasant)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    for b in waiting {
+        let id = world.units[b].id;
+        let heading = world
+            .units
+            .iter()
+            .filter(|u| {
+                u.living()
+                    && u.owner == nation
+                    && matches!(u.orders.last(), Some(acr_sim::world::Order::Enter { building, .. }) if *building == id)
+            })
+            .count();
+        let bu = &world.units[b];
+        let wanted = bu.queue.iter().filter(|q| !catalog.get(q.kind).peasant).count();
+        let inside = bu.inside.iter().filter(|id| catalog.get(world.units[id.0 as usize].kind).peasant).count();
+        for _ in (inside + heading)..wanted {
+            if !send_peasant(world, nation, b) {
+                break;
+            }
+        }
+    }
+}
+
+/// Sends the nation's nearest free peasant into building `b`; false if there is none.
+fn send_peasant(world: &mut World, nation: u8, b: usize) -> bool {
+    let catalog = world.catalog.clone();
+    let pos = world.units[b].pos;
+    let free = |u: &acr_sim::world::Unit| {
+        u.active()
+            && u.owner == nation
+            && u.inside_of.is_none()
+            && catalog.get(u.kind).peasant
+            && !matches!(
+                u.orders.last(),
+                Some(acr_sim::world::Order::Build { .. } | acr_sim::world::Order::Enter { .. })
+            )
+    };
+    let best = world
+        .units
+        .iter()
+        .enumerate()
+        .filter(|(_, u)| free(u))
+        .min_by_key(|(_, u)| acr_sim::trig::norma(u.pos.x - pos.x, u.pos.y - pos.y))
+        .map(|(i, _)| i);
+    match best {
+        Some(i) => acr_sim::economy::enter(world, i, b, 0x90, false),
+        None => false,
+    }
 }

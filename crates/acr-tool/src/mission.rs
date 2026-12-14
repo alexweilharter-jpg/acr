@@ -13,7 +13,7 @@ use crate::{Command, Result};
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "mission-run",
-        usage: "<game-dir> <mission-id|map.m3d|script.dll> [--ticks N] [--trace] [--ai] [--dip] [--dip-click TICK] [--units] [--land N]   \
+        usage: "<game-dir> <mission-id|map.m3d|script.dll> [--ticks N] [--trace] [--ai] [--dip] [--dip-click TICK] [--units] [--land N] [--difficulty 0..4]   \
                 (run a mission with its script headless, print the event log)",
         run: |a| match a {
             [dir, mission, rest @ ..] => mission_run(Path::new(dir), mission, rest),
@@ -75,6 +75,7 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     let mut dip = false;
     let mut dip_click: Option<u64> = None;
     let mut land: Option<u8> = None;
+    let mut difficulty: Option<u8> = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match *a {
@@ -83,6 +84,7 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
             "--ai" => ai = true,
             "--units" => units = true,
             "--dip" => dip = true,
+            "--difficulty" => difficulty = Some(it.next().ok_or("--difficulty needs 0..=4")?.parse()?),
             "--land" => land = Some(it.next().ok_or("--land needs a number")?.parse()?),
             "--dip-click" => {
                 dip = true;
@@ -118,7 +120,10 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         println!("  {} unknown unit types", report.unknown_types.len());
     }
     let texts = files.texts.as_deref().and_then(|t| vfs.read(t).ok()).unwrap_or_default();
-    let setup = ScriptSetup::default();
+    let mut setup = ScriptSetup::default();
+    if let Some(d) = difficulty {
+        setup.difficulty[..7].fill(d);
+    }
     let mut scripts = Scripts::new(&m3d, &world, &texts, setup);
     let mut strings = load_strings(&mut vfs);
     if let Some(s) = &files.script
@@ -222,6 +227,9 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     print_counts("end", &world);
     if units {
         print_types(&world);
+        for (i, p) in world.players.iter().enumerate().take(7) {
+            println!("  P{i} resources {:?} housing {} population {}", p.resources, p.housing, p.population);
+        }
     }
     let elapsed = t0.elapsed();
     println!(
