@@ -18,7 +18,10 @@ pub fn run(w: &mut World) {
             continue;
         }
         let site = u.building && u.stage < w.max_stage(u);
-        if w.catalog.get(u.kind).role.capture || (site && u.orders.is_empty()) {
+        let role = &w.catalog.get(u.kind).role;
+        // `CANBECAPTUREDWHENFREE`: an empty building is taken like a `CAPTURE` object.
+        let free = role.capture_when_free && u.building && u.inside.is_empty();
+        if role.capture || free || (site && u.orders.is_empty()) {
             try_capture(w, i);
         }
     }

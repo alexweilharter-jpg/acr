@@ -130,3 +130,17 @@ fn an_idle_building_site_is_captured() {
     assert_eq!(owner(&w, done), 1);
     assert_eq!(w.units[site.0 as usize].stage, 4, "the same share of construction");
 }
+
+/// `CANBECAPTUREDWHENFREE`: a finished, empty building goes over to an enemy standing near.
+#[test]
+fn an_empty_building_captured_when_free_changes_sides() {
+    let mut c = Catalog::new();
+    let soldier = c.add(ObjectType::from_def("Sol(EN)", &UnitDef::parse(SOLDIER.as_bytes())));
+    let def = SITE.replace("BUILDSTAGES 10\r\n", "CANBECAPTUREDWHENFREE\r\n");
+    let house = c.add(ObjectType::from_def("Hou(EN)", &UnitDef::parse(def.as_bytes())));
+    let mut w = World::new(Arc::new(MapGrid::open(1)), Arc::new(c), Arc::new(Formations::default()));
+    let b = w.spawn(house, 1, Pos::from_pixels(2000, 2000), 0);
+    w.spawn(soldier, 0, Pos::from_pixels(2150, 2000), 0);
+    run32(&mut w);
+    assert_eq!(owner(&w, b), 0);
+}

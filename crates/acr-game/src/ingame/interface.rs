@@ -3485,6 +3485,13 @@ fn grouping(world: &acr_sim::World, own: u8, selected: &[EntityId]) -> Option<bo
 /// The minimap's unit dots: living objects outside buildings only. Dying men and corpses
 /// (`alive` while `death > 0`) are no longer shown (#351).
 fn minimap_dots(world: &acr_sim::World, player: u8, selected: &[EntityId], shift: u32) -> Vec<Dot> {
+    // `GEOLOGY` researched (the town hall's upgrade): every mine deposit shows as a white dot.
+    let geology = world.players.get(usize::from(player)).is_some_and(|p| p.geology);
+    let deposits = world.deposits.iter().filter(move |d| geology && d.resource < 8).map(move |d| Dot {
+        x: (d.x << 4) >> shift,
+        y: (d.y << 4) >> shift,
+        color: minimap::WHITE,
+    });
     world
         .units
         .iter()
@@ -3494,6 +3501,7 @@ fn minimap_dots(world: &acr_sim::World, player: u8, selected: &[EntityId], shift
             let color = if own_selected { minimap::WHITE } else { minimap::PLAYER_COLORS[usize::from(u.owner % 8)] };
             Dot { x: u.pos.x >> shift, y: u.pos.y >> shift, color }
         })
+        .chain(deposits)
         .collect()
 }
 

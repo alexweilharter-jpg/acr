@@ -2556,3 +2556,6 @@ and carcasses) and takes the nearest free one within 6 rings of 128 px cells, el
 - New units without a rally point: the original leaves each on the last born point, so a
   batch stands on one spot. ACR sends each on to a free spot nearby (`FindUnitPosition`,
   spots others walk to count as taken).
+- `CANBECAPTUREDWHENFREE` (most buildings): a finished building with nobody inside is taken
+  by the capture rule like a `CAPTURE` object (`capture::run`).
+- `GEOLOGY` (town hall upgrade): the minimap shows every mine deposit as a white dot.
