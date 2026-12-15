@@ -1583,8 +1583,15 @@ impl InGame {
         if units.is_empty() {
             return None;
         }
-        // Buildings only: the rally point of those that have one (`[CANSETDEST]`).
+        // Buildings only: the rally point of those that have one (`[CANSETDEST]`). ACR: over
+        // an enemy, garrisoned buildings that shoot attack it instead (the attack command,
+        // Fight Back's AttackSelected 0x4e099b, takes buildings too).
         if units.iter().all(|u| u.building) {
+            if units.iter().any(|u| acr_sim::combat::building_shoots(world, u.id.0 as usize))
+                && let Some(target) = self.unit_at(at, |u| u.owner != own)
+            {
+                return Some(Context::Attack(target));
+            }
             let tech = &world.catalog.tech;
             let rally = units.iter().any(|u| !tech.loaded || tech.of(u.kind).is_some_and(|t| t.can_set_dest));
             let (x, y) = self.world_at(at);
@@ -1627,7 +1634,17 @@ impl InGame {
         let units: Vec<EntityId> =
             self.selected_units().filter(|u| u.owner == player && !u.building).map(|u| u.id).collect();
         let command = match context {
-            Context::Attack(target) => Command::Attack { player, units, target },
+            Context::Attack(target) => {
+                // Garrisoned buildings that shoot join the attack.
+                let world = self.world.as_ref();
+                let shooters = self.selected_units().filter(|u| {
+                    u.owner == player
+                        && u.building
+                        && world.is_some_and(|w| acr_sim::combat::building_shoots(w, u.id.0 as usize))
+                });
+                let units = units.iter().copied().chain(shooters.map(|u| u.id)).collect();
+                Command::Attack { player, units, target }
+            }
             Context::Repair(building) => Command::Repair { player, units, building },
             Context::Enter(building) | Context::Storm(building) => Command::Enter { player, units, building },
             Context::Gather(x, y, _) => Command::Gather { player, units, x, y },

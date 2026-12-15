@@ -21,6 +21,8 @@ use crate::world::{AnimKind, EntityId, FRM_DEC, Order, Unit, World};
 
 /// Priority of automatic attacks (SearchVictim) and counter-attacks.
 const AUTO_PRIO: u8 = 1;
+/// The interface's attack order (0xFE) as an order keeps it: `0x90 & 0x7f`.
+const PLAYER_PRIO: u8 = 0x10;
 /// Priority of the victim of a melee strike hitting back.
 const STRUCK_PRIO: u8 = 2;
 /// Added to the distance of a man on the ground in the target search (hit-locations rule):
@@ -115,19 +117,22 @@ pub fn attack_obj_times(w: &mut World, i: usize, j: usize, prio: u8, placement: 
     let mut prio = prio;
     let mut placement = placement;
     if u.building {
-        // Buildings (0x51a930): finished, not researching; a human nation's building that
-        // trains units does not shoot; a garrison building needs a weapon; a building not
-        // attacking yet gets priority 0x81, and the attack goes in front of its orders.
+        // Buildings (0x51a930; Fight Back 0x5209b6..0x520ad6): finished, not researching; a
+        // human nation's building that trains units does not shoot unless its production is
+        // switched off (`STOPBUILD`, OB+0xf2 bit 0, 0x520aa7); a garrison building needs a
+        // weapon; a building not attacking yet gets priority 0x81, and the attack goes in
+        // front of its orders. ACR: the player's own order (0xFE) keeps its priority, so the
+        // target the player picked is not swapped for a nearer one by the search.
         let bt = w.catalog.get(u.kind);
-        if u.stage < w.max_stage(u) || u.research.is_some() || (!w.ai[usize::from(u.owner) & 7] && !u.queue.is_empty())
-        {
+        let trains = !w.ai[usize::from(u.owner) & 7] && !u.queue.is_empty() && !u.switched_off;
+        if u.stage < w.max_stage(u) || u.research.is_some() || trains {
             return false;
         }
         let adv = w.adv(u.owner, u.kind);
         if adv.max_inside != 0 && bt.attacks[0].weapon_id.is_none() && bt.attacks[0].weapon.is_none() {
             return false;
         }
-        if u.target().is_none() {
+        if u.target().is_none() && prio != 0xFE {
             prio = 0x81;
         }
         if !bt.shot_points.is_empty() {
@@ -229,7 +234,8 @@ pub fn attack_obj_times(w: &mut World, i: usize, j: usize, prio: u8, placement: 
 /// order: with its reload over and a garrison inside, the first free shot point whose range
 /// and sector hold the target fires its attack index's weapon (one shot per tick); the
 /// reload becomes `ATTACK_PAUSE[0]·PersonalDelay/(inside·100)` and the point's own reload
-/// starts. A unit target that no free point covers is dropped. An attack with `nTimes`
+/// starts. A unit target that no free point covers is dropped (ACR: unless the player picked
+/// it and a covering point is only reloading). An attack with `nTimes`
 /// counts the shot (0x51cc94); the last one ends it and the next order runs at once
 /// (0x51ccec).
 pub fn building_attack_link(w: &mut World, i: usize, target: EntityId, prio: u8) {
@@ -281,7 +287,8 @@ pub fn building_attack_link(w: &mut World, i: usize, target: EntityId, prio: u8)
         let ad = i32::from((get_dir(ex - x, ey - y).wrapping_sub(sp.dir) as i8).unsigned_abs());
         let in_sector = sp.r_min <= d && d <= sp.r_max && ad < sp.sector;
         if w.units[i].shot_timers.get(k).copied().unwrap_or(0) != 0 {
-            keep |= target_building && in_sector;
+            // ACR: a target the player picked (0xFE, kept as 0x10) also waits for the point.
+            keep |= (target_building || prio >= PLAYER_PRIO) && in_sector;
             continue;
         }
         if !in_sector {
@@ -1656,6 +1663,19 @@ fn section_ruin(w: &mut World, b: usize, s: u8) {
             map.land.clr_pt(cx + x, cy + y);
         }
     }
+}
+
+/// Whether building `i` shoots from its loopholes now: finished, with `EX_SHOTS` points and
+/// a garrison inside (`AttackObjLink`'s building branch, 0x51c30a). The interface offers
+/// such buildings the attack order.
+pub fn building_shoots(w: &World, i: usize) -> bool {
+    w.units.get(i).is_some_and(|u| {
+        u.building
+            && u.active()
+            && u.stage >= w.max_stage(u)
+            && !u.inside.is_empty()
+            && !w.catalog.get(u.kind).shot_points.is_empty()
+    })
 }
 
 /// Whether `i` may use any weapon index against building `j` for its garrison

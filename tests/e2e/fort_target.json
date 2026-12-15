@@ -1,0 +1,26 @@
+{
+  "name": "fort_target",
+  "description": "A Spanish Festung with musketeers inside, alone in the selection: a right click on an enemy orders the fort to shoot that enemy instead of setting the rally point, and the fort keeps the picked target while another enemy stands nearer (ACR addition; the original's search would switch to the nearer one)",
+  "step_timeout_s": 120,
+  "steps": [
+    {"cmd": "start", "blank": {"size": "normal", "ground": "grass", "players": 2}},
+    {"cmd": "spawn", "type": "SpnKre(SP)", "owner": 0, "x": 7680, "y": 6000, "dir": 0, "capture": {"fort": "unit.id"}},
+    {"cmd": "spawn", "type": "SpnS15(SP)", "owner": 0, "x": 7450, "y": 6900, "dir": 0},
+    {"cmd": "spawn", "type": "SpnS15(SP)", "owner": 0, "x": 7500, "y": 6900, "dir": 0},
+    {"cmd": "spawn", "type": "SpnS15(SP)", "owner": 0, "x": 7550, "y": 6900, "dir": 0},
+    {"cmd": "command", "command": {"type": "enter", "units": {"owner": 0, "type": "SpnS15"}, "building": "${fort}"}},
+    {"cmd": "wait", "ticks": 600, "note": "the musketeers walk in"},
+    {"cmd": "spawn", "type": "SpnS15(SP)", "owner": 1, "x": 8300, "y": 7000, "dir": 192, "life": 300, "capture": {"far": "unit.id"}},
+    {"cmd": "command", "command": {"type": "stand_ground", "units": {"owner": 1}}},
+    {"cmd": "command", "command": {"type": "hold_fire", "units": {"owner": 1}}},
+    {"cmd": "select", "units": ["${fort}"]},
+    {"cmd": "rclick", "unit": "${far}"},
+    {"cmd": "wait", "ticks": 2},
+    {"cmd": "state", "units": true, "owner": 0, "type": "SpnKre", "detail": true, "expect": [{"path": "state.units.0.orders.0", "contains": "Attack"}, {"path": "state.units.0.orders.0", "contains": "EntityId(${far})"}]},
+    {"cmd": "spawn", "type": "SpnS15(SP)", "owner": 1, "x": 7300, "y": 6700, "dir": 192, "life": 1000, "capture": {"near": "unit.id"}},
+    {"cmd": "command", "command": {"type": "stand_ground", "units": {"owner": 1}}},
+    {"cmd": "command", "command": {"type": "hold_fire", "units": {"owner": 1}}},
+    {"cmd": "wait", "ticks": 100, "note": "two or three reloads of the three shooters"},
+    {"cmd": "state", "units": true, "owner": 1, "expect": [{"path": "state.units", "len_eq": 2}, {"path": "state.units.0.id", "eq": "${far}"}, {"path": "state.units.0.life", "lt": 300}, {"path": "state.units.1.life", "eq": 1000}]}
+  ]
+}

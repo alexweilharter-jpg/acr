@@ -1176,8 +1176,12 @@ Towers, forts and Indian buildings shoot from their `EX_SHOTS`/`EX_SHOTS2` point
 (AttackObjLink's building branch 0x51c30a) and only with a garrison.
 
 - `AttackObj` accepts a finished building that does not research and, for a human nation,
-  does not train units; a building not attacking yet gets priority 0x81 and the attack goes
-  in front of its orders. Buildings hit back.
+  does not train units unless its production is switched off (`STOPBUILD`, OB+0xf2 bit 0;
+  Fight Back 0x520a8e..0x520ad6); a building not attacking yet gets priority 0x81 and the
+  attack goes in front of its orders. Buildings hit back. ACR: the player's own order (0xFE,
+  a right click on an enemy) keeps priority 0x90, so the search does not swap the picked
+  target for a nearer one, and the order waits while the points that cover the target
+  reload instead of being dropped.
 - Each tick, once its reload is over, the first free point whose range (`r1..r2` px from the
   point) and sector hold the target fires the weapon of its attack index — Indian buildings
   (`EVROSHOT 2`) only their index-2 points when the first unit inside is European

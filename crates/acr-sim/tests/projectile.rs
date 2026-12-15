@@ -343,3 +343,53 @@ fn a_new_cannon_drives_out_of_the_building_and_obeys() {
     }
     assert_eq!((w.players[0].resources[4], w.players[0].resources[5]), (iron - 50, coal - 100), "it fired once");
 }
+
+/// A tower of player 0 with one shooter inside, `tgt` enemies of player 1 at the given points.
+fn garrisoned_tower(at: &[(i32, i32)]) -> (World, EntityId, Vec<EntityId>) {
+    let mut c = Catalog::new();
+    let tow = c.add(ObjectType::from_def("Tow(EN)", &UnitDef::parse(TOWER.as_bytes())));
+    let sho = c.add(ObjectType::from_def("Sho(EN)", &UnitDef::parse(SHOOTER.as_bytes())));
+    let tgt = c.add(ObjectType::from_def("Tgt(EN)", &UnitDef::parse(TARGET.as_bytes())));
+    c.set_weapon_kinds(&weapon_kinds(b"[WEAPONS]\r\nMECH 21 19 O\r\nVISTREL 12 18 HRB\r\n[UNITKINDS]\r\n"));
+    c.set_weapons(Weapons::parse(MUSKET_NDS, Some(b"#SHOTFOG 1 8 0 0 0 1 0 2 0 3 0 4 0 5 0 6 0 7\r\n"), None));
+    let mut w = World::new(Arc::new(MapGrid::open(1)), Arc::new(c), Arc::new(Formations::default()));
+    let t = w.spawn(tow, 0, Pos::from_pixels(2000, 2000), 0);
+    let s = w.spawn(sho, 0, Pos::from_pixels(1900, 2000), 0);
+    let su = &mut w.units[s.0 as usize];
+    su.inside_of = Some(t);
+    let cell = su.cell;
+    w.occupancy.clr_bar(cell.0, cell.1, 1);
+    w.units[t.0 as usize].inside.push(s);
+    let es = at.iter().map(|&(x, y)| w.spawn(tgt, 1, Pos::from_pixels(x, y), 128)).collect();
+    (w, t, es)
+}
+
+#[test]
+fn a_garrisoned_tower_keeps_the_target_the_player_picked() {
+    // The nearer one off the line of fire (a ball hits the first body on its way).
+    let (mut w, t, es) = garrisoned_tower(&[(2300, 2300), (2900, 2000)]);
+    assert!(acr_sim::combat::building_shoots(&w, t.0 as usize));
+    w.step(&[Command::Attack { player: 0, units: vec![t], target: es[1] }]);
+    for _ in 0..150 {
+        w.step(&[]);
+    }
+    assert_eq!(life(&w, es[0]), 1000, "the nearer enemy is left alone");
+    assert!(life(&w, es[1]) <= 1000 - 4 * 26, "every shot goes to the picked one: {}", life(&w, es[1]));
+}
+
+#[test]
+fn a_tower_that_trains_shoots_only_with_its_production_switched_off() {
+    let (mut w, t, es) = garrisoned_tower(&[(2500, 2000)]);
+    let kind = w.units[es[0].0 as usize].kind;
+    let order = acr_sim::economy::Production { kind, progress: 0, stages: 100, power: 0, endless: false };
+    w.units[t.0 as usize].queue.push(order);
+    for _ in 0..100 {
+        w.step(&[]);
+    }
+    assert_eq!(life(&w, es[0]), 1000, "a human nation's building that trains does not shoot");
+    w.units[t.0 as usize].switched_off = true;
+    for _ in 0..100 {
+        w.step(&[]);
+    }
+    assert!(life(&w, es[0]) < 1000, "STOPBUILD: it shoots again");
+}
