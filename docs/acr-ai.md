@@ -8,10 +8,17 @@ The original saves its random maps with the `TOP1`/`TOPW` tables it computed; AC
 generator writes none. Without land areas `aiplace::search` finds no building site and the
 AI DLLs' area functions (`CreateFarmList`, `GetTopZone`, `GetNZones`, ...) see an empty
 map, so the computer players never grew past their town centre. `MapGrid::add_missing_areas`
-builds tables of the same shape (64 px cells, areas cut from 14 × 14-cell blocks, links
+builds tables of the same shape (64 px cells, areas cut from 13 × 13-cell blocks, links
 between touching areas with the centre distance, all-pairs next hop and distance) from the
 lock maps; the game puts them in the world and in the map the scripts read. The algorithm
 is ACR's own.
+
+The block side is 13, not 14: the tower search (`SearchTowerPlace`, Fight Back 0x44118a)
+skips the city's own area (its distance is 0xFFFF) and takes an area only while its
+distance is under 14 beyond the farthest one taken so far. The original's areas are
+irregular, with links of 11..41 (about a third under 14, link = centre distance + 0..4);
+14-cell blocks gave open land only links of 14, so the computer players never placed a
+blockhouse or tower and kept proposing it (Spain's `EngBlg` 190 times in 25 minutes).
 
 Related fix: `TakeResources` ('TRES', 0x5773e1) and `IsResourceEnabled` probe with
 `DetermineResource` (0x4d3ef0), which includes fields and carcasses; ACR probed the static

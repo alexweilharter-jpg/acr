@@ -3,10 +3,16 @@
 //! The original saves its random maps with the area tables it computed when it wrote them;
 //! ACR's generator does not, and without areas the computer players find no building site
 //! (`aiplace::search` needs `land_areas`), so they never grow past their town centre. This
-//! builds tables of the same shape as the shipped ones: 64 px cells, areas of about 14 × 14
-//! cells (the saved Fight Back random maps have 42..490 cells, median ~200), links between
+//! builds tables of the same shape as the shipped ones: 64 px cells, areas of about 13 × 13
+//! cells (the saved Fight Back random maps have 42..490 cells, median 165..206), links between
 //! touching areas with the centre distance as length, and all-pairs next-hop and distance
 //! matrices (shortest paths over the links). The algorithm is ACR's own, not the original's.
+//!
+//! The block side matters to the AI's tower search (`SearchTowerPlace`, Fight Back 0x44118a):
+//! it skips the city's own area (distance 0xFFFF) and accepts an area only if its distance is
+//! less than 14 beyond the farthest one it accepted so far. The original's areas are irregular,
+//! with links of 11..41 (about a third under 14); blocks of 14 gave open land nothing but links
+//! of 14, so the computer players never found a place for a blockhouse or tower and kept trying.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
@@ -15,8 +21,9 @@ use acr_formats::m3d::{Area, Areas, Grid};
 
 use crate::map::LockMap;
 
-/// Side of the blocks an area is cut from, in 64 px cells.
-const BLOCK: i32 = 14;
+/// Side of the blocks an area is cut from, in 64 px cells (links of 13 in open land, under
+/// the tower search's 14).
+const BLOCK: i32 = 13;
 /// Lock cells (16 px) per area cell side.
 const SUB: i32 = 4;
 /// Most areas the u16 tables can index (0xFFFE and 0xFFFF are "none").
@@ -202,10 +209,22 @@ mod tests {
     fn blocks_cut_a_large_field_into_areas_with_routes() {
         let lock = LockMap::new(256, 256); // 64 × 64 area cells, all free
         let g = crate::map::AreaGraph::from_areas(&build(&lock, 256).unwrap());
-        assert_eq!(g.count, 25, "5 × 5 blocks of 14 cells");
+        assert_eq!(g.count, 25, "5 × 5 blocks of 13 cells");
         let (a, b) = (g.area_at(0, 0), g.area_at(63, 63));
         let hop = g.next_hop(a, b);
         assert!(g.links[usize::from(a)].contains(&hop));
         assert!(g.dist[usize::from(a) * g.count + usize::from(b)] >= 80);
+    }
+
+    #[test]
+    fn open_land_has_links_the_tower_search_accepts() {
+        // SearchTowerPlace takes an area only if its distance is under 14 beyond the last one.
+        let lock = LockMap::new(256, 256);
+        let areas = build(&lock, 256).unwrap();
+        let interior: Vec<&Area> = areas.areas.iter().filter(|a| a.links.len() == 4).collect();
+        assert!(!interior.is_empty());
+        for a in interior {
+            assert!(a.links.iter().all(|&(_, d)| d < 14), "links {:?}", a.links);
+        }
     }
 }

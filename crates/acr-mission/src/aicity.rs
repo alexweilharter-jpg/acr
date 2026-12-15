@@ -73,7 +73,17 @@ fn disabled(world: &World, nation: u8, kind: TypeId) -> bool {
 /// `City::EnumProp`: every type an idle finished building (or any peasant) of the nation can
 /// produce and the nation can afford.
 pub fn enum_prop(st: &mut ScriptState, world: &World, nation: u8) {
-    let mut city = City::default();
+    // A new list of proposals; the collector groups the DLL set (`SetUnitsCollector` etc.,
+    // City+0xf46..) stay. ACR used to reset them too, so after the first call the AI's new
+    // units and buildings never joined its groups: new peasants stood idle, no builders went
+    // to new sites and the mines stayed empty (no stone or gold), so the city stalled.
+    let old = &st.cities[usize::from(nation)];
+    let mut city = City {
+        units_collector: old.units_collector,
+        buildings_collector: old.buildings_collector,
+        enemy_collector: old.enemy_collector,
+        ..City::default()
+    };
     let stock = world.players[usize::from(nation)].resources;
     // Producer types with an idle producer, in type order (MinType..MaxType).
     let mut producers: BTreeMap<TypeId, Option<EntityId>> = BTreeMap::new();

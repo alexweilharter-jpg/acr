@@ -358,10 +358,13 @@ impl ScriptState {
     }
 
     /// The serial number of a unit (`OneObject+0x71`). Slots are never reused in ACR, so the
-    /// serial only has to change on capture (bit 0, as in 0x5f4cfe).
+    /// serial only has to change on capture (bit 0, as in 0x5f4cfe). The original draws it
+    /// from a counter (0x4ef9ce), so no live object has serial 0; the AI DLLs rely on that:
+    /// their building slots start zeroed (index 0, serial 0) and count as free only while
+    /// object 0's serial differs (Spain.dll 0x10007071..). Hence `id + 1`.
     pub fn serial(&self, id: EntityId) -> u16 {
         let flip = self.extra.get(&id.0).is_some_and(|e| e.serial_flip);
-        ((id.0 as u16) << 1) ^ u16::from(flip)
+        ((id.0 as u16).wrapping_add(1) << 1) ^ u16::from(flip)
     }
 
     /// The alliance mask of a unit (`OneObject+0x9a`).

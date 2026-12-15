@@ -186,7 +186,13 @@ address it reproduces.
 * **Triggers** are stored inverted, so all 256 read 0xFF at the start; scripts rely on it
   (`if (Trigg(99)) { SetTrigg(99, 0); ... }`).
 * **Units** are identified by index and serial. ACR's entity slots are never reused, so the
-  serial is derived from the index and only bit 0 changes (on capture, as in the original).
+  serial is derived from the index (`(index + 1) << 1`) and only bit 0 changes (on capture,
+  as in the original). The original draws serials from a counter (0x4ef9ce), so no live
+  object has serial 0 or 1; the AI DLLs count on it: their 256 building slots (City
+  `this+0x4b`, 0x36 bytes, `u16 index, u16 serial`) start zeroed and a slot is free only if
+  object `index` is gone or its `Serial >> 1` differs (Spain.dll 0x10007071..0x1000744a). With
+  serial 0 for unit 0 every zeroed slot looked taken, so new buildings never got a slot: no
+  builders, no miners.
 * **Random numbers**: `RandNew`/`GetRND` draw from the simulation's synchronised table
   (`World::random`), as in the original; the call order matters for determinism.
 * **Orders** (`SelSendTo`, `OBJ_SendTo`, attacks) become `Command`s for the current tick, so
@@ -230,7 +236,9 @@ address it reproduces.
   building project is pending at a time (`TryUnit` refuses buildings meanwhile). New
   buildings join the nation's `BuildingsCollector` and the `EnemyBuildingsCollector` of
   every non-allied nation (0x588569); with a buildings collector the DLL sends the builders
-  (`SGP_RepairBuilding`), without one the engine sends the nearest peasants. Build lists and availability come from acr-sim's tech tree.
+  (`SGP_RepairBuilding`) and the miners (`SGP_ComeIntoBuilding`), without one the engine
+  sends the nearest peasants. `EnumProp` renews the proposals but keeps the three
+  collectors (ACR used to clear them, so the AI's new peasants stood idle). Build lists and availability come from acr-sim's tech tree.
   Upgrades the idle buildings offer are proposed too (`TryUpgrade`) and researched with
   acr-sim's `PerformUpgrade`; `InitialUpgrade` applies the effect at once.
 * **AI landing**: `AssignDesantStartGroup` / `AssignDesantDestGroup` name two of the DLL's

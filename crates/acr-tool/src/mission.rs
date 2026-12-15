@@ -228,6 +228,9 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         }
         if tick % 1000 == 0 {
             print_counts(&format!("tick {tick}"), &world);
+            if units {
+                print_jobs(&world);
+            }
         }
         if ended {
             break;
@@ -384,6 +387,32 @@ fn print_counts(label: &str, world: &World) {
         }
     }
     println!("  {label}: {}", parts.join("  "));
+}
+
+/// What each player's peasants are doing (`--units`, every 1000 ticks).
+fn print_jobs(world: &World) {
+    use acr_sim::world::Order;
+    for p in 0..7u8 {
+        let mut jobs: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for u in world.units.iter().filter(|u| u.living() && u.owner == p && world.catalog.get(u.kind).peasant) {
+            let job = match (u.inside_of, u.orders.last()) {
+                (Some(b), _) => format!("in {}", world.catalog.get(world.units[b.0 as usize].kind).id),
+                (None, None) => "idle".to_owned(),
+                (None, Some(Order::Gather { kind, .. })) => format!("gather {kind}"),
+                (None, Some(Order::Build { .. })) => "build".to_owned(),
+                (None, Some(Order::Enter { building, .. })) => {
+                    format!("to {}", world.catalog.get(world.units[building.0 as usize].kind).id)
+                }
+                (None, Some(Order::SendTo { .. } | Order::SmartSendTo { .. })) => "move".to_owned(),
+                (None, Some(o)) => format!("{o:?}").split([' ', '{', '(']).next().unwrap_or("?").to_owned(),
+            };
+            *jobs.entry(job).or_default() += 1;
+        }
+        if !jobs.is_empty() {
+            let parts: Vec<String> = jobs.iter().map(|(j, n)| format!("{j} {n}")).collect();
+            println!("    P{p} peasants: {}", parts.join(", "));
+        }
+    }
 }
 
 /// Prints the coverage table of `docs/script-runtime.md`.
