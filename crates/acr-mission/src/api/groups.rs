@@ -463,9 +463,11 @@ fn units_center(api: &mut Api, c: &mut Call) -> Result<u32> {
 /// `int CleanGroup(GAMEOBJ*)`: keeps the valid living members, returns their number.
 fn clean_group(api: &mut Api, c: &mut Call) -> Result<u32> {
     let Some(g) = api.group(c, 0)? else { return Ok(0) };
-    let kept: Vec<Member> = api.st.groups[g].members.iter().copied().filter(|&m| api.member_h(m).is_some()).collect();
-    let n = kept.len();
-    api.st.groups[g].members = kept;
+    // In place: the AI DLLs call this over a thousand times a tick, mostly on short groups.
+    let mut members = std::mem::take(&mut api.st.groups[g].members);
+    members.retain(|&m| api.member_h(m).is_some());
+    let n = members.len();
+    api.st.groups[g].members = members;
     Ok(n as u32)
 }
 

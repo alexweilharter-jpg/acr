@@ -428,7 +428,7 @@ impl Scripts {
         let commands_before = commands.len();
         self.state.answers = self.answers.iter().copied().collect();
         self.state.answers_used = 0;
-        let calls_before = self.state.calls.values().sum::<u64>();
+        let calls_before = self.state.calls.total();
         let mut api = Api {
             st: &mut self.state,
             world,
@@ -440,7 +440,7 @@ impl Scripts {
         };
         let result = vm.tick(&mut api);
         if self.trace {
-            let after = self.state.calls.values().sum::<u64>();
+            let after = self.state.calls.total();
             self.trace_lines.push(format!(
                 "ProcessScenary: {} API calls, {} instructions",
                 after - calls_before,

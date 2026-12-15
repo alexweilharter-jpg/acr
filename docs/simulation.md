@@ -2562,3 +2562,23 @@ and carcasses) and takes the nearest free one within 6 rings of 128 px cells, el
 - Computer players feed their `PEASANTCONVERTOR` barracks: for every non-peasant order in the
   queue one free peasant (nearest, not building) is sent in (`aicity::feed_convertors`). The
   AI DLLs never do it, so without this the AI trained no army.
+
+### ACR: faster lookups (same results)
+
+None of these change what happens; `acr mission-run` of a two-AI random map gives the same
+script instruction count and end state before and after.
+
+- The static map objects' spacing list (`World::spacing`, over 30,000 entries on a random
+  map) and the fields and carcasses (`World::sprites`) are indexed by 128 px cell
+  (`world::SpacingIndex`, `sprite::SpriteCells`). The spacing check of a new field (0x4d1b80)
+  and the AI's building-site check (`CheckSpritesInAreaNew` 0x4d1ec0 in `aiplace::site_ok`)
+  read only the cells in reach instead of scanning both lists for each candidate spot; a
+  mill's planting tries 16,641 spots, which made one tick take tens of milliseconds.
+  `norma` is at least the larger axis distance, so the cells within `r + max_radius` hold
+  every object the scan could find. Sprites pushed into the list without `add_sprite` are
+  scanned as before.
+- `create_sprite_object` tests the ground before it looks the sprite type up by name (both
+  only refuse, with no random draw between).
+- The script API looks functions up in a hash table and counts calls by index; the
+  dispatcher no longer copies the import's name for every call.
+- `mission-run` prints the five slowest ticks and the number of ticks of 16 ms or more.

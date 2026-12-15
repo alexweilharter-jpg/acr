@@ -307,10 +307,9 @@ impl Machine {
                 ((shim.f)(&mut ctx, &args[..usize::from(shim.args)])?, 4 * u32::from(shim.args))
             }
             Binding::Host => {
-                let (dll, name) = (thunk.dll.clone(), thunk.name.clone());
                 let mut call = HostCall {
-                    dll: &dll,
-                    name: &name,
+                    dll: &thunk.dll,
+                    name: &thunk.name,
                     cpu: &mut self.cpu,
                     mem: &mut self.mem,
                     heap: &mut self.process.heap,

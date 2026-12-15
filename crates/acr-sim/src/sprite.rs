@@ -115,7 +115,42 @@ impl World {
     /// Adds a resource sprite and returns its index in [`World::sprites`].
     pub fn add_sprite(&mut self, group: SpriteGroup, index: u16, x: i32, y: i32) -> usize {
         self.sprites.push(ResSprite { group, index, x, y, removed: false, work_over: 0, time_passed: 0 });
+        self.sprite_cells.index(&self.sprites);
         self.sprites.len() - 1
+    }
+}
+
+/// [`World::sprites`] by 128 px cell, for the spacing check of new fields (ACR: the original
+/// scans every field and carcass for every candidate spot). Sprites never move and stay in
+/// the list once removed, so the index only grows; it covers the first `len` sprites and
+/// [`SpriteCells::near`] scans any added past [`World::add_sprite`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpriteCells {
+    cells: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    len: usize,
+}
+
+impl SpriteCells {
+    fn index(&mut self, sprites: &[ResSprite]) {
+        for (k, s) in sprites.iter().enumerate().skip(self.len) {
+            self.cells.entry((s.x >> 7, s.y >> 7)).or_default().push(k as u32);
+        }
+        self.len = self.len.max(sprites.len());
+    }
+
+    /// Indices of the sprites in the 128 px cells at most `n` cells from the cell of `(x, y)`
+    /// (px), removed ones included.
+    pub fn near<'a>(&'a self, sprites: &'a [ResSprite], x: i32, y: i32, n: i32) -> impl Iterator<Item = usize> + 'a {
+        let (cx, cy) = (x >> 7, y >> 7);
+        let indexed = (cy - n..=cy + n)
+            .flat_map(move |gy| (cx - n..=cx + n).map(move |gx| (gx, gy)))
+            .flat_map(|c| self.cells.get(&c).map_or(&[][..], Vec::as_slice))
+            .map(|&k| k as usize);
+        let rest = (self.len.min(sprites.len())..sprites.len()).filter(move |&k| {
+            let s = &sprites[k];
+            ((s.x >> 7) - cx).abs() <= n && ((s.y >> 7) - cy).abs() <= n
+        });
+        indexed.filter(move |&k| k < sprites.len()).chain(rest)
     }
 }
 
@@ -172,14 +207,14 @@ pub fn perform_work(w: &mut World, k: usize, amount: i32) -> i32 {
 /// have one) in the 128 px cells around.
 fn spaced(w: &World, x: i32, y: i32, r: i32) -> bool {
     let rx = (r >> 7) + 1;
-    let (cx, cy) = (x >> 7, y >> 7);
-    let near = |sx: i32, sy: i32| ((sx >> 7) - cx).abs() <= rx && ((sy >> 7) - cy).abs() <= rx;
-    for &(ox, oy, r2) in w.spacing.iter() {
-        if near(ox, oy) && norma(ox - x, oy - y) < r2 + r {
-            return false;
-        }
+    // Both lists through their cell indices (the same sprites as a scan of the cells).
+    if w.spacing_index.near(x, y, rx).any(|k| {
+        let (ox, oy, r2) = w.spacing[k];
+        norma(ox - x, oy - y) < r2 + r
+    }) {
+        return false;
     }
-    w.sprites.iter().filter(|s| !s.removed && near(s.x, s.y)).all(|s| {
+    w.sprite_cells.near(&w.sprites, x, y, rx).map(|k| &w.sprites[k]).filter(|s| !s.removed).all(|s| {
         let r2 = w.sprite_char(s).filter(|c| c.deposit).map_or(0, |c| c.list_radius);
         norma(s.x - x, s.y - y) >= r2 + r
     })
@@ -282,14 +317,13 @@ pub fn create_sprite_object(w: &mut World, player: u8, kind: TypeId, x16: i32, y
     w.random.rando();
     let Some(ex) = w.catalog.get(kind).economy.ex_sprites.clone() else { return false };
     w.random.rando();
-    let Some(first) = w.sprite_kinds.0.find(&ex.name) else { return false };
-    let oc = &w.sprite_kinds.0.chars[usize::from(first)];
-    // `[DISCRET]` grid, 1 by default (no shipped sprite sets another).
-    let _ = oc;
+    // `[DISCRET]` grid, 1 by default (no shipped sprite sets another). ACR tests the ground
+    // before looking the sprite up by name: both only refuse, with no random draw between.
     let (px, py) = snap(x16 >> 4, y16 >> 4, 1);
     if !ground_free(w, px, py) {
         return false;
     }
+    let Some(first) = w.sprite_kinds.0.find(&ex.name) else { return false };
     let mut index = first;
     if ex.variants != 0 {
         index += (w.random.rando() % ex.variants) as u16;

@@ -481,10 +481,14 @@ pub struct World {
     pub market: crate::market::Market,
     /// Fields and carcasses (sprites that change), by index.
     pub sprites: Vec<crate::sprite::ResSprite>,
+    /// [`World::sprites`] by cell (derived from the list, not hashed).
+    pub sprite_cells: crate::sprite::SpriteCells,
     /// `ObjCharacter`s of the `COMPLEX` (fields) and `MEAT` (carcasses) sprite groups.
     pub sprite_kinds: Arc<(crate::sprite::SpriteKinds, crate::sprite::SpriteKinds)>,
     /// The map's other sprites for the spacing of new ones: `(x, y, radius)` (static).
     pub spacing: Arc<Vec<(i32, i32, i32)>>,
+    /// [`World::spacing`] by 128 px cell, and the holes (static, like the list).
+    pub spacing_index: Arc<SpacingIndex>,
     /// Blocking polygons and sprite characters of the map's sprite lists (static like the
     /// catalog, not hashed); empty for a world made by [`World::new`].
     pub shapes: Arc<SpriteShapes>,
@@ -721,8 +725,10 @@ impl World {
             sources: Arc::new(crate::gather::Sources::default()),
             market,
             sprites: Vec::new(),
+            sprite_cells: Default::default(),
             sprite_kinds: Arc::default(),
             spacing: Arc::default(),
+            spacing_index: Arc::default(),
             shapes: Arc::default(),
             morale: Default::default(),
             projectiles: Default::default(),
@@ -822,6 +828,7 @@ impl World {
                 .map(|o| (o.x, o.y, sprites.spacing(o.group, o.index)))
                 .collect(),
         );
+        world.spacing_index = Arc::new(SpacingIndex::new(&world.spacing, &world.objects));
         let sources = world
             .objects
             .iter()
@@ -891,7 +898,9 @@ impl World {
                 Arc::make_mut(&mut self.sources).push(source);
             }
         }
-        Arc::make_mut(&mut self.spacing).push((x, y, shapes.spacing(group, index)));
+        let entry = (x, y, shapes.spacing(group, index));
+        Arc::make_mut(&mut self.spacing_index).push(self.spacing.len(), entry, group);
+        Arc::make_mut(&mut self.spacing).push(entry);
         let lock = shapes.groups.get(&group).and_then(|g| g.get(usize::from(index))).and_then(Option::as_ref);
         if let Some(l) = lock.filter(|l| !l.polygon.is_empty()) {
             // The polygon's box in world px: x as is, y at half scale (see `lock_sprite`).
@@ -1130,13 +1139,19 @@ impl World {
         }
         crate::body::get_up(self);
         crate::ground_fire::tick(self);
-        for c in commands {
-            self.apply(c);
+        {
+            crate::prof_scope!("sim.commands");
+            for c in commands {
+                self.apply(c);
+            }
         }
         crate::mortar::tick(self);
         crate::peace::tick(self);
         crate::desant::tick(self);
-        crate::economy::city_tick(self);
+        {
+            crate::prof_scope!("sim.city");
+            crate::economy::city_tick(self);
+        }
         crate::armies::tick(self);
         if let Some(def) = &self.catalog.market {
             self.market.process(def);
@@ -1146,13 +1161,19 @@ impl World {
             crate::formation::run_brigades(self);
         }
         self.buckets.rebuild(self.map.land.width, &self.units);
-        crate::economy::census(self, (self.tick.0 & 7) as u8);
-        crate::economy::upkeep(self);
+        {
+            crate::prof_scope!("sim.census");
+            crate::economy::census(self, (self.tick.0 & 7) as u8);
+            crate::economy::upkeep(self);
+        }
         {
             crate::prof_scope!("sim.search_victims");
             crate::combat::search_victims(self);
         }
-        crate::battle_ai::tick(self);
+        {
+            crate::prof_scope!("sim.battle_ai");
+            crate::battle_ai::tick(self);
+        }
         crate::leash::tick(self);
         crate::ship::process_fishing(self);
         if self.tick.0 & 255 == 0 {
@@ -1196,7 +1217,10 @@ impl World {
             crate::prof_scope!("sim.object_loop");
             crate::combat::object_loop(self);
         }
-        crate::sprite::time_step(self);
+        {
+            crate::prof_scope!("sim.sprites");
+            crate::sprite::time_step(self);
+        }
         {
             crate::prof_scope!("sim.projectiles");
             crate::projectile::process(self);
@@ -1558,5 +1582,51 @@ impl World {
         let hash = if self.leashes.is_empty() { hash } else { state_hash(&(hash, &self.leashes)) };
         // The peace time, only in games that have one.
         if self.peace == crate::peace::Peace::default() { hash } else { state_hash(&(hash, &self.peace)) }
+    }
+}
+
+/// The static map objects of [`World::spacing`] by 128 px cell, for the placement checks
+/// (field planting, the AI's building sites). ACR: the original scans the whole list for
+/// every candidate spot, over 30,000 objects on a random map.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpacingIndex {
+    cells: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    /// The largest spacing radius in the list (px).
+    pub max_radius: i32,
+    /// Positions of the holes (`SpriteGroup::Holes`), which block building sites.
+    pub holes: Vec<(i32, i32)>,
+}
+
+impl SpacingIndex {
+    fn new(list: &[(i32, i32, i32)], objects: &[MapObject]) -> Self {
+        let mut index = Self::default();
+        for (k, &entry) in list.iter().enumerate() {
+            index.add(k, entry);
+        }
+        index.holes = objects.iter().filter(|o| o.group == SpriteGroup::Holes).map(|o| (o.x, o.y)).collect();
+        index
+    }
+
+    /// Entry `k` of the list, added by [`World::add_map_object`].
+    fn push(&mut self, k: usize, entry: (i32, i32, i32), group: SpriteGroup) {
+        self.add(k, entry);
+        if group == SpriteGroup::Holes {
+            self.holes.push((entry.0, entry.1));
+        }
+    }
+
+    fn add(&mut self, k: usize, (x, y, r): (i32, i32, i32)) {
+        self.cells.entry((x >> 7, y >> 7)).or_default().push(k as u32);
+        self.max_radius = self.max_radius.max(r);
+    }
+
+    /// Indices into [`World::spacing`] of the entries in the 128 px cells at most `n` cells
+    /// from the cell of `(x, y)` (px).
+    pub fn near(&self, x: i32, y: i32, n: i32) -> impl Iterator<Item = usize> + '_ {
+        let (cx, cy) = (x >> 7, y >> 7);
+        (cy - n..=cy + n)
+            .flat_map(move |gy| (cx - n..=cx + n).map(move |gx| (gx, gy)))
+            .flat_map(|c| self.cells.get(&c).map_or(&[][..], Vec::as_slice))
+            .map(|&k| k as usize)
     }
 }

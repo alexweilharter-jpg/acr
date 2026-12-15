@@ -164,6 +164,29 @@ pub struct UnitExtra {
     pub collected: bool,
 }
 
+/// Calls per API function, by position in [`crate::api::functions`].
+#[derive(Debug, Clone, Default)]
+pub struct CallCounts(Vec<u64>);
+
+impl CallCounts {
+    pub(crate) fn count(&mut self, i: usize) {
+        if i >= self.0.len() {
+            self.0.resize(i + 1, 0);
+        }
+        self.0[i] += 1;
+    }
+
+    /// All calls so far.
+    pub fn total(&self) -> u64 {
+        self.0.iter().sum()
+    }
+
+    /// `(name, calls)` of the functions called at least once, in name order.
+    pub fn iter(&self) -> impl Iterator<Item = (&'static str, u64)> + '_ {
+        crate::api::functions().zip(&self.0).filter(|(_, n)| **n > 0).map(|(f, n)| (f.name, *n))
+    }
+}
+
 /// The engine-side state of the script API.
 #[derive(Debug, Clone)]
 pub struct ScriptState {
@@ -214,7 +237,7 @@ pub struct ScriptState {
     pub errors: u32,
     pub error_log: Vec<String>,
     /// Calls per API function (for coverage reports).
-    pub calls: BTreeMap<&'static str, u64>,
+    pub calls: CallCounts,
     /// Calls to functions that have no entry at all.
     pub unknown_calls: BTreeMap<String, u64>,
     /// Orders given while loading (DllMain, InitAI), delivered with the first tick.
@@ -282,7 +305,7 @@ impl ScriptState {
             selection: Default::default(),
             errors: 0,
             error_log: Vec::new(),
-            calls: BTreeMap::new(),
+            calls: CallCounts::default(),
             unknown_calls: BTreeMap::new(),
             pending_commands: Vec::new(),
             strings: Texts::default(),

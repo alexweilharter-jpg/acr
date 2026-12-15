@@ -216,17 +216,26 @@ pub fn find_spread(w: &mut World, x: i32, y: i32, kind: u8, except: usize) -> Op
 /// fields and carcasses included.
 pub fn determine(w: &World, x: i32, y: i32) -> Option<u8> {
     let mut best = w.sources.nearest(x, y);
-    let (cx, cy) = (x >> 7, y >> 7);
-    for s in w.sprites.iter().filter(|s| !s.removed) {
-        if ((s.x >> 7) - cx).abs() > 1 || ((s.y >> 7) - cy).abs() > 1 {
+    // The fields and carcasses in the 3 × 3 cells, through the cell index. The original
+    // scans them in list order and keeps the first of equal distance, so ties go to the
+    // lower index; a sprite still has to be nearer than the map source.
+    let mut sprite: Option<(i32, usize, u8)> = None;
+    for k in w.sprite_cells.near(&w.sprites, x, y, 1) {
+        let s = &w.sprites[k];
+        if s.removed {
             continue;
         }
         if let Some(kind) = w.sprite_char(s).and_then(|c| c.res_type) {
             let d = norma(s.x - x, s.y - y);
-            if best.is_none_or(|b| d < b.0) {
-                best = Some((d, kind));
+            if sprite.is_none_or(|b| d < b.0 || (d == b.0 && k < b.1)) {
+                sprite = Some((d, k, kind));
             }
         }
+    }
+    if let Some((d, _, kind)) = sprite
+        && best.is_none_or(|b| d < b.0)
+    {
+        best = Some((d, kind));
     }
     best.filter(|b| b.0 < 64).map(|b| b.1)
 }

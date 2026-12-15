@@ -182,7 +182,11 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         print_types(&world);
     }
     let mut ended = false;
+    // The slowest ticks (scripts, AI and simulation), for hitches the average hides.
+    let mut slowest: Vec<(std::time::Duration, u64)> = Vec::new();
+    let mut over_frame = 0u32;
     for _ in 0..ticks {
+        let tick_start = Instant::now();
         let requests = scripts.ai_requests();
         load_ais(&mut vfs, &mut scripts, &mut world, requests);
         let commands = scripts.tick(&mut world);
@@ -194,6 +198,11 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         }
         world.step(&commands);
         let tick = world.tick.0;
+        let took = tick_start.elapsed();
+        over_frame += u32::from(took.as_millis() >= 16);
+        slowest.push((took, tick));
+        slowest.sort_by_key(|a| std::cmp::Reverse(a.0));
+        slowest.truncate(5);
         let events = print_events(tick, &mut scripts);
         if dip_click.is_some() && events.iter().any(|e| matches!(e, MissionEvent::Diplomacy { .. })) {
             dip_follow(&mut scripts, &mut world);
@@ -237,9 +246,11 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         world.tick.0,
         elapsed,
         scripts.instructions(),
-        scripts.state().calls.values().sum::<u64>()
+        scripts.state().calls.total()
     );
-    let mut calls: Vec<(&str, u64)> = scripts.state().calls.iter().map(|(n, c)| (*n, *c)).collect();
+    let slow: Vec<String> = slowest.iter().map(|(d, t)| format!("{:.1} ms @ {t}", d.as_secs_f64() * 1e3)).collect();
+    println!("slowest ticks: {}; {over_frame} ticks of 16 ms or more", slow.join(", "));
+    let mut calls: Vec<(&str, u64)> = scripts.state().calls.iter().collect();
     calls.sort_by_key(|c| std::cmp::Reverse(c.1));
     let top: Vec<String> = calls.iter().take(25).map(|(n, c)| format!("{n} {c}")).collect();
     println!("most called: {}", top.join(", "));

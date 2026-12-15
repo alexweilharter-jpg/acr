@@ -27,7 +27,7 @@ pub use economy::run_production;
 
 pub use util::{Circle, norma};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::OnceLock;
 
 use acr_script::runtime::{Host, HostCall, Result};
@@ -61,10 +61,41 @@ pub struct ApiFn {
     pub handler: Handler,
 }
 
-/// All implemented functions, by name.
-fn table() -> &'static BTreeMap<&'static str, &'static ApiFn> {
-    static TABLE: OnceLock<BTreeMap<&'static str, &'static ApiFn>> = OnceLock::new();
-    TABLE.get_or_init(|| modules().flat_map(|m| m.iter()).map(|f| (f.name, f)).collect())
+/// All implemented functions in name order, and their positions by name (hashed: the AI DLLs
+/// make tens of thousands of calls a tick, and an ordered lookup compared long mangled names).
+struct Table {
+    fns: Vec<&'static ApiFn>,
+    by_name: HashMap<&'static str, usize, std::hash::BuildHasherDefault<NameHasher>>,
+}
+
+/// FxHash (rustc's) for the function names: they are the DLLs' import names, so the
+/// standard hasher's protection against chosen keys only costs time on every call.
+#[derive(Default)]
+struct NameHasher(u64);
+
+impl std::hash::Hasher for NameHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(8) {
+            let mut word = [0u8; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.0 = (self.0.rotate_left(5) ^ u64::from_le_bytes(word)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+fn table() -> &'static Table {
+    static TABLE: OnceLock<Table> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let sorted: BTreeMap<&'static str, &'static ApiFn> =
+            modules().flat_map(|m| m.iter()).map(|f| (f.name, f)).collect();
+        let fns: Vec<&'static ApiFn> = sorted.into_values().collect();
+        let by_name = fns.iter().enumerate().map(|(i, f)| (f.name, i)).collect();
+        Table { fns, by_name }
+    })
 }
 
 fn modules() -> impl Iterator<Item = &'static [ApiFn]> {
@@ -86,12 +117,17 @@ fn modules() -> impl Iterator<Item = &'static [ApiFn]> {
 
 /// Looks a function up by its imported name.
 pub fn function(name: &str) -> Option<&'static ApiFn> {
-    table().get(name).copied()
+    function_index(name).map(|i| table().fns[i])
+}
+
+/// The position of a function in [`functions`].
+fn function_index(name: &str) -> Option<usize> {
+    table().by_name.get(name).copied()
 }
 
 /// All functions in name order.
 pub fn functions() -> impl Iterator<Item = &'static ApiFn> {
-    table().values().copied()
+    table().fns.iter().copied()
 }
 
 /// Who is calling: the mission script or the AI of a nation.
@@ -121,11 +157,12 @@ pub struct Api<'a> {
 impl Host for Api<'_> {
     fn call(&mut self, raw: &mut HostCall<'_>) -> Result<u32> {
         let mut call = Call { raw };
-        let Some(f) = function(call.name()) else {
+        let Some(i) = function_index(call.name()) else {
             *self.st.unknown_calls.entry(call.name().to_owned()).or_default() += 1;
             return Ok(0);
         };
-        *self.st.calls.entry(f.name).or_default() += 1;
+        let f = table().fns[i];
+        self.st.calls.count(i);
         if !self.st.trace {
             return (f.handler)(self, &mut call);
         }

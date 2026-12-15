@@ -10,7 +10,7 @@ use acr_sim::catalog::{Catalog, ObjectType};
 use acr_sim::economy::{self, FOOD, GOLD};
 use acr_sim::formation::Formations;
 use acr_sim::map::MapGrid;
-use acr_sim::sprite::SpriteKinds;
+use acr_sim::sprite::{ResSprite, SpriteKinds};
 use acr_sim::tech::Tech;
 use acr_sim::{Command, Pos, TypeId, World};
 
@@ -122,6 +122,26 @@ fn mills_plant_fields_and_pay_for_them() {
     // Planting again finds every spot taken (30 px spacing).
     w.step(&[Command::PlantFields { player: 0, buildings: vec![mill], kind: field }]);
     assert_eq!(w.sprites.len(), 49);
+}
+
+#[test]
+fn a_sprite_pushed_past_add_sprite_still_blocks_planting() {
+    let (mut w, [.., mel, field]) = setup();
+    let mill = w.spawn(mel, 0, Pos::from_pixels(4096, 4096), 0);
+    economy::census_all(&mut w);
+    // Straight into the list, not through `add_sprite` (the spacing check's cell index
+    // scans such sprites itself).
+    w.sprites.push(ResSprite {
+        group: SpriteGroup::Complex,
+        index: 0,
+        x: 4096,
+        y: 4096,
+        removed: false,
+        work_over: 0,
+        time_passed: 0,
+    });
+    w.step(&[Command::PlantFields { player: 0, buildings: vec![mill], kind: field }]);
+    assert_eq!(w.sprites.len(), 49, "the centre spot is taken, the other 48 are planted");
 }
 
 #[test]

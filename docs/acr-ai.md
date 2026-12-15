@@ -22,8 +22,10 @@ Check: `acr mission-run <game> "RN1 3281 100000 00000051 5002010.m3d" --ai --dip
 ## Battle AI (`acr_sim::battle_ai`)
 
 `World::battle_ai` holds a bit per nation; the game sets it for the computer players of a
-random map (the driver: `{"cmd": "battle_ai", "mask": 2}`). Every 8 ticks, for free
-soldiers of those nations (not in a formation):
+random map (the driver: `{"cmd": "battle_ai", "mask": 2}`). Every 8 ticks per unit (each
+tick handles the units whose index is the tick modulo 8, so a large army costs the same
+every tick instead of every eighth), for free soldiers of those nations (not in a
+formation):
 
 - a shooter (an attack with a weapon reaching 300 px or more) steps back 220 px when an
   enemy melee soldier is inside its minimum shooting range, or within 140 px while it

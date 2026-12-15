@@ -1,7 +1,8 @@
 //! ACR's battle AI for computer players (not in the original): the original AI DLLs plan the
 //! economy and send armies, but free soldiers then fight like the player's: archers and
 //! musketeers stand in melee while reloading, and soldiers watch a neighbour being cut down
-//! without helping. Every 8 ticks, for the nations in [`World::battle_ai`]:
+//! without helping. Every 8 ticks per unit (an eighth of the units each tick, by index, so
+//! the work is spread evenly), for the nations in [`World::battle_ai`]:
 //!
 //! - **Keep range**: a free shooter (an attack with a weapon reaching [`MIN_SHOT`] px or
 //!   more) with an enemy melee soldier inside its minimum shooting range, or within
@@ -61,11 +62,12 @@ enum Act {
 }
 
 pub fn tick(w: &mut World) {
-    if w.battle_ai == 0 || w.tick.0 & 7 != 3 {
+    if w.battle_ai == 0 {
         return;
     }
+    let phase = (w.tick.0 & 7) as usize;
     let mut acts = Vec::new();
-    for i in 0..w.units.len() {
+    for i in (phase..w.units.len()).step_by(8) {
         let u = &w.units[i];
         if u.owner >= 8 || w.battle_ai & (1 << u.owner) == 0 || u.brigade.is_some() || !soldier(w, i) {
             continue;
@@ -91,15 +93,19 @@ pub fn tick(w: &mut World) {
         // Shooters pick their own targets (`SearchVictim` reaches far enough); re-ordering
         // them would restart their long shooting animations.
         if u.orders.is_empty() {
+            // Help first (an enemy attacking one of our side), else the nearest enemy soldier
+            // (nobody to help: an idle soldier takes it on). One bucket scan for both.
             let mine = u.nmask;
-            if let Some(j) = nearest(w, i, HELP, |w, j| {
-                let e = &w.units[j];
-                matches!(e.orders.last(), Some(Order::Attack { target, .. })
-                    if w.units.get(target.0 as usize).is_some_and(|v| v.living() && v.nmask & mine != 0))
-            }) {
-                acts.push(Act::Help(i, j));
-            } else if let Some(j) = nearest(w, i, ENGAGE, soldier) {
-                // Nobody to help: an idle soldier takes on the nearest enemy soldier.
+            let (help, engage) = nearest_two(
+                w,
+                i,
+                (HELP, |w: &World, j: usize| {
+                    matches!(w.units[j].orders.last(), Some(Order::Attack { target, .. })
+                        if w.units.get(target.0 as usize).is_some_and(|v| v.living() && v.nmask & mine != 0))
+                }),
+                (ENGAGE, soldier),
+            );
+            if let Some(j) = help.or(engage) {
                 acts.push(Act::Help(i, j));
             }
         }
@@ -115,6 +121,43 @@ pub fn tick(w: &mut World) {
             }
         }
     }
+}
+
+/// [`nearest`] for two radii and tests in one scan of the buckets.
+fn nearest_two(
+    w: &World,
+    i: usize,
+    (ra, ta): (i32, impl Fn(&World, usize) -> bool),
+    (rb, tb): (i32, impl Fn(&World, usize) -> bool),
+) -> (Option<usize>, Option<usize>) {
+    let u = &w.units[i];
+    let (px, py) = u.pos.pixels();
+    let (cx, cy) = (px >> 7, py >> 7);
+    let n = ra.max(rb) / 128 + 1;
+    // (distance, index) of the best so far for each test.
+    type Best = Option<(i32, usize)>;
+    let (mut a, mut b): (Best, Best) = (None, None);
+    let better = |best: Best, d: i32, j: usize| best.is_none_or(|b| d < b.0 || (d == b.0 && j < b.1));
+    for dy in -n..=n {
+        for dx in -n..=n {
+            for &j in w.buckets.get(cx + dx, cy + dy) {
+                let j = j as usize;
+                let e = &w.units[j];
+                if j == i || !e.active() || !u.hostile(e) {
+                    continue;
+                }
+                let (ex, ey) = e.pos.pixels();
+                let d = norma(px - ex, py - ey);
+                if d < ra && better(a, d, j) && ta(w, j) {
+                    a = Some((d, j));
+                }
+                if d < rb && better(b, d, j) && tb(w, j) {
+                    b = Some((d, j));
+                }
+            }
+        }
+    }
+    (a.map(|x| x.1), b.map(|x| x.1))
 }
 
 /// The nearest living enemy of unit `i` within `r` px that passes `test`, searched in the
