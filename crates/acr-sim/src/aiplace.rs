@@ -571,7 +571,7 @@ fn site_ok(w: &World, k: u8, t: &ObjectType, mut x: i32, mut y: i32) -> Option<(
         let hole = index.holes.iter().any(|&(hx, hy)| norma(hx - px, hy - py) < rp);
         let reach = (rp + index.max_radius).max(0) / 128 + 1;
         if hole
-            || index.near(px, py, reach).any(|k| {
+            || index.any_near(px, py, reach, |k| {
                 let (sx, sy, sr) = w.spacing[k];
                 sr > 0 && norma(sx - px, sy - py) < rp + sr
             })
@@ -580,7 +580,7 @@ fn site_ok(w: &World, k: u8, t: &ObjectType, mut x: i32, mut y: i32) -> Option<(
         }
         let near = rp - 240;
         if near > 0
-            && w.sprite_cells.near(&w.sprites, px, py, near / 128 + 1).any(|k| {
+            && w.sprite_cells.any_near(&w.sprites, px, py, near / 128 + 1, |k| {
                 let s = &w.sprites[k];
                 s.group == acr_formats::m3d::SpriteGroup::Complex && !s.removed && norma(s.x - px, s.y - py) < near
             })

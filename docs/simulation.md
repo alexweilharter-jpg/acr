@@ -2570,8 +2570,9 @@ script instruction count and end state before and after.
 
 - The static map objects' spacing list (`World::spacing`, over 30,000 entries on a random
   map) and the fields and carcasses (`World::sprites`) are indexed by 128 px cell
-  (`world::SpacingIndex`, `sprite::SpriteCells`). The spacing check of a new field (0x4d1b80)
+  (`world::SpacingIndex`, `sprite::SpriteCells`, both a dense `cells::CellGrid` over the map). The spacing check of a new field (0x4d1b80)
   and the AI's building-site check (`CheckSpritesInAreaNew` 0x4d1ec0 in `aiplace::site_ok`)
+  and `DetermineResource` (`gather::determine`, ties still go to the lower sprite index)
   read only the cells in reach instead of scanning both lists for each candidate spot; a
   mill's planting tries 16,641 spots, which made one tick take tens of milliseconds.
   `norma` is at least the larger axis distance, so the cells within `r + max_radius` hold

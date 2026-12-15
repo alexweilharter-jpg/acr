@@ -828,7 +828,7 @@ impl World {
                 .map(|o| (o.x, o.y, sprites.spacing(o.group, o.index)))
                 .collect(),
         );
-        world.spacing_index = Arc::new(SpacingIndex::new(&world.spacing, &world.objects));
+        world.spacing_index = Arc::new(SpacingIndex::new(&world.spacing, &world.objects, &world.map));
         let sources = world
             .objects
             .iter()
@@ -1588,9 +1588,9 @@ impl World {
 /// The static map objects of [`World::spacing`] by 128 px cell, for the placement checks
 /// (field planting, the AI's building sites). ACR: the original scans the whole list for
 /// every candidate spot, over 30,000 objects on a random map.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpacingIndex {
-    cells: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    cells: crate::cells::CellGrid,
     /// The largest spacing radius in the list (px).
     pub max_radius: i32,
     /// Positions of the holes (`SpriteGroup::Holes`), which block building sites.
@@ -1598,8 +1598,8 @@ pub struct SpacingIndex {
 }
 
 impl SpacingIndex {
-    fn new(list: &[(i32, i32, i32)], objects: &[MapObject]) -> Self {
-        let mut index = Self::default();
+    fn new(list: &[(i32, i32, i32)], objects: &[MapObject], map: &MapGrid) -> Self {
+        let mut index = Self { cells: map_cells(map), ..Self::default() };
         for (k, &entry) in list.iter().enumerate() {
             index.add(k, entry);
         }
@@ -1616,17 +1616,18 @@ impl SpacingIndex {
     }
 
     fn add(&mut self, k: usize, (x, y, r): (i32, i32, i32)) {
-        self.cells.entry((x >> 7, y >> 7)).or_default().push(k as u32);
+        self.cells.insert(x, y, k);
         self.max_radius = self.max_radius.max(r);
     }
 
-    /// Indices into [`World::spacing`] of the entries in the 128 px cells at most `n` cells
-    /// from the cell of `(x, y)` (px).
-    pub fn near(&self, x: i32, y: i32, n: i32) -> impl Iterator<Item = usize> + '_ {
-        let (cx, cy) = (x >> 7, y >> 7);
-        (cy - n..=cy + n)
-            .flat_map(move |gy| (cx - n..=cx + n).map(move |gx| (gx, gy)))
-            .flat_map(|c| self.cells.get(&c).map_or(&[][..], Vec::as_slice))
-            .map(|&k| k as usize)
+    /// Whether `f` holds for an index into [`World::spacing`] of an entry in the 128 px
+    /// cells at most `n` cells from the cell of `(x, y)` (px).
+    pub fn any_near(&self, x: i32, y: i32, n: i32, f: impl FnMut(usize) -> bool) -> bool {
+        self.cells.any_near(x, y, n, f)
     }
+}
+
+/// An empty [`crate::cells::CellGrid`] over the map.
+pub(crate) fn map_cells(map: &MapGrid) -> crate::cells::CellGrid {
+    crate::cells::CellGrid::new(map.land.width * 16, map.land.height * 16)
 }

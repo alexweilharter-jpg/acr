@@ -26,6 +26,7 @@ pub mod battle_ai;
 pub mod body;
 pub mod capture;
 pub mod catalog;
+pub mod cells;
 pub mod clock;
 pub mod combat;
 pub mod command;

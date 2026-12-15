@@ -220,18 +220,18 @@ pub fn determine(w: &World, x: i32, y: i32) -> Option<u8> {
     // scans them in list order and keeps the first of equal distance, so ties go to the
     // lower index; a sprite still has to be nearer than the map source.
     let mut sprite: Option<(i32, usize, u8)> = None;
-    for k in w.sprite_cells.near(&w.sprites, x, y, 1) {
+    w.sprite_cells.any_near(&w.sprites, x, y, 1, |k| {
         let s = &w.sprites[k];
-        if s.removed {
-            continue;
-        }
-        if let Some(kind) = w.sprite_char(s).and_then(|c| c.res_type) {
+        if !s.removed
+            && let Some(kind) = w.sprite_char(s).and_then(|c| c.res_type)
+        {
             let d = norma(s.x - x, s.y - y);
             if sprite.is_none_or(|b| d < b.0 || (d == b.0 && k < b.1)) {
                 sprite = Some((d, k, kind));
             }
         }
-    }
+        false
+    });
     if let Some((d, _, kind)) = sprite
         && best.is_none_or(|b| d < b.0)
     {
