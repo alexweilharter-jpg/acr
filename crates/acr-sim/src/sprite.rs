@@ -122,13 +122,24 @@ impl World {
 }
 
 /// [`World::sprites`] by 128 px cell, for the spacing check of new fields (ACR: the original
-/// scans every field and carcass for every candidate spot). Sprites never move and stay in
-/// the list once removed, so the index only grows; it covers the first `len` sprites and
+/// scans every field and carcass for every candidate spot). Sprites never move, and removed
+/// ones, which stay in the list, leave the index; it covers the first `len` sprites and
 /// [`SpriteCells::any_near`] scans any added past [`World::add_sprite`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpriteCells {
     cells: Option<crate::cells::CellGrid>,
     len: usize,
+}
+
+impl World {
+    /// Takes sprite `k` off the map (its place in the list stays).
+    fn remove_sprite(&mut self, k: usize) {
+        let s = &mut self.sprites[k];
+        s.removed = true;
+        if let Some(cells) = &mut self.sprite_cells.cells {
+            cells.remove(s.x, s.y, k);
+        }
+    }
 }
 
 impl SpriteCells {
@@ -141,7 +152,7 @@ impl SpriteCells {
     }
 
     /// Whether `f` holds for the index of a sprite in the 128 px cells at most `n` cells from
-    /// the cell of `(x, y)` (px), removed ones included.
+    /// the cell of `(x, y)` (px); a removed one may be among them.
     pub fn any_near(&self, sprites: &[ResSprite], x: i32, y: i32, n: i32, mut f: impl FnMut(usize) -> bool) -> bool {
         let len = self.len.min(sprites.len());
         if self.cells.as_ref().is_some_and(|c| c.any_near(x, y, n, |k| k < len && f(k))) {
@@ -152,6 +163,25 @@ impl SpriteCells {
             let s = &sprites[k];
             ((s.x >> 7) - cx).abs() <= n && ((s.y >> 7) - cy).abs() <= n && f(k)
         })
+    }
+
+    /// Calls `f` with the indices of the sprites in ring `r` of 128 px cells around the cell of
+    /// `(x, y)` (px) in no particular order; a removed one may be among them.
+    pub fn in_ring(&self, sprites: &[ResSprite], x: i32, y: i32, r: i32, mut f: impl FnMut(usize)) {
+        let len = self.len.min(sprites.len());
+        if let Some(cells) = &self.cells {
+            cells.in_ring(x, y, r, |k| {
+                if k < len {
+                    f(k);
+                }
+            });
+        }
+        let (cx, cy) = (x >> 7, y >> 7);
+        for (k, s) in sprites.iter().enumerate().skip(len) {
+            if ((s.x >> 7) - cx).abs().max(((s.y >> 7) - cy).abs()) == r {
+                f(k);
+            }
+        }
     }
 }
 
@@ -168,8 +198,9 @@ pub fn time_step(w: &mut World) {
         let s = &mut w.sprites[k];
         s.time_passed = s.time_passed.wrapping_add(FRM_DEC as u16);
         if i32::from(s.time_passed) >= oc.time_amount {
+            s.time_passed = 0;
             match oc.time_next {
-                None => s.removed = true,
+                None => w.remove_sprite(k),
                 Some(next) => {
                     if s.index != next {
                         s.work_over = 0;
@@ -177,7 +208,6 @@ pub fn time_step(w: &mut World) {
                     }
                 }
             }
-            s.time_passed = 0;
         }
     }
 }
@@ -197,7 +227,7 @@ pub fn perform_work(w: &mut World, k: usize, amount: i32) -> i32 {
                 s.work_over = 0;
                 s.time_passed = 0;
             }
-            None => s.removed = true,
+            None => w.remove_sprite(k),
         }
     }
     oc.per_work
@@ -303,45 +333,73 @@ pub fn field_footprint(w: &World, kind: TypeId, x: i32, y: i32) -> Vec<FieldSpot
 /// is planted if no other sprite is too close, and the price is paid (unless `anyway`).
 /// The random draws follow the engine's order. True if planted.
 pub fn create_sprite_object(w: &mut World, player: u8, kind: TypeId, x16: i32, y16: i32, anyway: bool) -> bool {
-    let limit = ((240 << w.map.shift) + 2) << 9;
-    if x16 < 1024 || y16 < 1024 || x16 > limit || y16 > limit {
-        return false;
+    let catalog = w.catalog.clone();
+    Field::new(w, &catalog, player, kind).create(w, x16, y16, anyway)
+}
+
+/// A field type of a player: what [`create_sprite_object`] needs at each of the thousands of
+/// spots around a mill.
+struct Field<'a> {
+    player: u8,
+    kind: TypeId,
+    ex: Option<&'a crate::catalog::ExSprites>,
+    /// The first of its sprite types.
+    first: Option<u16>,
+    /// Its price; `None` if it depends on the spot (`LOWCOSTRADIUS`).
+    cost: Option<[i32; 8]>,
+}
+
+impl<'a> Field<'a> {
+    fn new(w: &World, catalog: &'a crate::catalog::Catalog, player: u8, kind: TypeId) -> Self {
+        let economy = &catalog.get(kind).economy;
+        let ex = economy.ex_sprites.as_ref();
+        let first = ex.and_then(|ex| w.sprite_kinds.0.find(&ex.name));
+        let cost = (economy.low_cost_radius == 0).then(|| crate::economy::unit_cost(w, player, kind, None));
+        Self { player, kind, ex, first, cost }
     }
-    w.random.rando();
-    let cost = crate::economy::unit_cost(w, player, kind, Some((x16 >> 4, y16 >> 4)));
-    if !anyway {
-        // The territory permission (0x45f767) only applies with territories set up.
-        if w.players[usize::from(player)].resources.iter().zip(&cost).any(|(s, c)| s < c) {
+
+    fn create(&self, w: &mut World, x16: i32, y16: i32, anyway: bool) -> bool {
+        let limit = ((240 << w.map.shift) + 2) << 9;
+        if x16 < 1024 || y16 < 1024 || x16 > limit || y16 > limit {
             return false;
         }
         w.random.rando();
-    }
-    w.random.rando();
-    let Some(ex) = w.catalog.get(kind).economy.ex_sprites.clone() else { return false };
-    w.random.rando();
-    // `[DISCRET]` grid, 1 by default (no shipped sprite sets another). ACR tests the ground
-    // before looking the sprite up by name: both only refuse, with no random draw between.
-    let (px, py) = snap(x16 >> 4, y16 >> 4, 1);
-    if !ground_free(w, px, py) {
-        return false;
-    }
-    let Some(first) = w.sprite_kinds.0.find(&ex.name) else { return false };
-    let mut index = first;
-    if ex.variants != 0 {
-        index += (w.random.rando() % ex.variants) as u16;
-    }
-    let r = w.sprite_kinds.0.chars.get(usize::from(index)).map_or(0, |c| c.list_radius);
-    if !spaced(w, px, py, r) {
-        return false;
-    }
-    w.add_sprite(SpriteGroup::Complex, index, px, py);
-    if !anyway {
-        let stock = &mut w.players[usize::from(player)].resources;
-        for (s, c) in stock.iter_mut().zip(&cost) {
-            *s -= c;
+        let at = Some((x16 >> 4, y16 >> 4));
+        let cost = self.cost.unwrap_or_else(|| crate::economy::unit_cost(w, self.player, self.kind, at));
+        if !anyway {
+            // The territory permission (0x45f767) only applies with territories set up.
+            if w.players[usize::from(self.player)].resources.iter().zip(&cost).any(|(s, c)| s < c) {
+                return false;
+            }
+            w.random.rando();
         }
+        w.random.rando();
+        let Some(ex) = self.ex else { return false };
+        w.random.rando();
+        // `[DISCRET]` grid, 1 by default (no shipped sprite sets another). ACR tests the ground
+        // before looking the sprite up by name: both only refuse, with no random draw between.
+        let (px, py) = snap(x16 >> 4, y16 >> 4, 1);
+        if !ground_free(w, px, py) {
+            return false;
+        }
+        let Some(first) = self.first else { return false };
+        let mut index = first;
+        if ex.variants != 0 {
+            index += (w.random.rando() % ex.variants) as u16;
+        }
+        let r = w.sprite_kinds.0.chars.get(usize::from(index)).map_or(0, |c| c.list_radius);
+        if !spaced(w, px, py, r) {
+            return false;
+        }
+        w.add_sprite(SpriteGroup::Complex, index, px, py);
+        if !anyway {
+            let stock = &mut w.players[usize::from(self.player)].resources;
+            for (s, c) in stock.iter_mut().zip(&cost) {
+                *s -= c;
+            }
+        }
+        true
     }
-    true
 }
 
 /// 0x51522f: plants fields of `kind` around `(x16, y16)` on a diamond grid of `(2n+1)²`
@@ -350,13 +408,15 @@ pub fn create_sprite_object(w: &mut World, player: u8, kind: TypeId, x16: i32, y
 /// paid. Returns the number planted.
 pub fn plant_fields(w: &mut World, player: u8, x16: i32, y16: i32, kind: TypeId) -> usize {
     let mut n = 0;
-    match w.catalog.get(kind).economy.ex_sprites.clone() {
+    let catalog = w.catalog.clone();
+    let field = Field::new(w, &catalog, player, kind);
+    match field.ex {
         Some(ex) => {
             for i in -ex.n..=ex.n {
                 for j in -ex.n..=ex.n {
                     let x = x16 + (((i + j) * ex.step) << 4) + ((w.random.rando() * ex.spread) >> 11);
                     let y = y16 + (((i - j) * ex.step) << 4) + ((w.random.rando() * ex.spread) >> 11);
-                    n += usize::from(create_sprite_object(w, player, kind, x, y, false));
+                    n += usize::from(field.create(w, x, y, false));
                 }
             }
         }
@@ -364,7 +424,7 @@ pub fn plant_fields(w: &mut World, player: u8, x16: i32, y16: i32, kind: TypeId)
             for i in -3..=3 {
                 for j in -3..=3 {
                     let (x, y) = (x16 + ((i + j) << 10), y16 + ((i - j) << 10));
-                    n += usize::from(create_sprite_object(w, player, kind, x, y, false));
+                    n += usize::from(field.create(w, x, y, false));
                 }
             }
         }

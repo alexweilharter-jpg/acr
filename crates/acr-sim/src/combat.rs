@@ -888,8 +888,20 @@ fn hunt(w: &mut World, i: usize, j: usize) -> bool {
     let (x, y) = e.pos.pixels();
     let target = e.pos;
     w.units[i].pop_order();
-    for _ in 0..60 {
-        crate::gather::take_resource_ord(w, i, x, y, kind, 0x90, 1);
+    // 60 orders to gather the meat, so that he waits until the carcass is there. The searches
+    // all end the same way: the first one is copied, and one in vain draws its random number.
+    let before = w.units[i].orders.len();
+    crate::gather::take_resource_ord(w, i, x, y, kind, 0x90, 1);
+    if w.units[i].orders.len() > before
+        && let Some(order) = w.units[i].orders.last().cloned()
+    {
+        let in_vain = x > 0 && y > 0 && matches!(order, Order::Gather { source: None, .. });
+        for _ in 1..60 {
+            w.units[i].orders.push(order.clone());
+            if in_vain {
+                w.random.rando();
+            }
+        }
     }
     let u = &mut w.units[i];
     u.orders.push(Order::SendTo { cell: Unit::cell_of(target, u.lx), prio: 0x10 });

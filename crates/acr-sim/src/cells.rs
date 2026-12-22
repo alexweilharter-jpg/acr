@@ -30,6 +30,16 @@ impl CellGrid {
         }
     }
 
+    /// Takes `key`, inserted at `(x, y)`, out again.
+    pub fn remove(&mut self, x: i32, y: i32, key: usize) {
+        let (cx, cy) = (x >> 7, y >> 7);
+        if (0..self.cols).contains(&cx) && (0..self.rows).contains(&cy) {
+            self.cells[(cx + cy * self.cols) as usize].retain(|&k| k != key as u32);
+        } else {
+            self.outside.retain(|&(_, _, k)| k != key as u32);
+        }
+    }
+
     /// Calls `f` with the keys in the cells at most `n` cells from the cell of `(x, y)` (px)
     /// until it returns true, and returns whether it did.
     pub fn any_near(&self, x: i32, y: i32, n: i32, mut f: impl FnMut(usize) -> bool) -> bool {
@@ -46,6 +56,28 @@ impl CellGrid {
             }
         }
         self.outside.iter().any(|&(ox, oy, k)| (ox - cx).abs() <= n && (oy - cy).abs() <= n && f(k as usize))
+    }
+
+    /// Calls `f` with the keys in the cells exactly `r` cells (the larger of columns and rows)
+    /// from the cell of `(x, y)` (px).
+    pub fn in_ring(&self, x: i32, y: i32, r: i32, mut f: impl FnMut(usize)) {
+        let (cx, cy) = (x >> 7, y >> 7);
+        for gy in (cy - r).max(0)..=(cy + r).min(self.rows - 1) {
+            // Whole rows at the top and the bottom, else the two ends.
+            let step = if (gy - cy).abs() == r { 1 } else { 2 * r };
+            let mut gx = cx - r;
+            while gx <= cx + r {
+                if (0..self.cols).contains(&gx) {
+                    self.cells[(gx + gy * self.cols) as usize].iter().for_each(|&k| f(k as usize));
+                }
+                gx += step.max(1);
+            }
+        }
+        for &(ox, oy, k) in &self.outside {
+            if (ox - cx).abs().max((oy - cy).abs()) == r {
+                f(k as usize);
+            }
+        }
     }
 }
 
@@ -72,6 +104,28 @@ mod tests {
                 .filter(|&k| ((points[k].0 >> 7) - (x >> 7)).abs() <= n && ((points[k].1 >> 7) - (y >> 7)).abs() <= n)
                 .collect();
             assert_eq!(got, want, "around ({x}, {y}) within {n}");
+            let mut rings = Vec::new();
+            for r in 0..=n {
+                let before = rings.len();
+                grid.in_ring(x, y, r, |k| rings.push(k));
+                let at = |k: usize| {
+                    let (px, py) = points[k];
+                    ((px >> 7) - (x >> 7)).abs().max(((py >> 7) - (y >> 7)).abs())
+                };
+                assert!(rings[before..].iter().all(|&k| at(k) == r), "ring {r} around ({x}, {y})");
+            }
+            rings.sort_unstable();
+            assert_eq!(rings, want, "the rings around ({x}, {y}) up to {n}");
         }
+        for (k, &(x, y)) in points.iter().enumerate().filter(|(k, _)| k % 3 != 0) {
+            grid.remove(x, y, k);
+        }
+        let mut left = Vec::new();
+        grid.any_near(500, 500, 99, |k| {
+            left.push(k);
+            false
+        });
+        left.sort_unstable();
+        assert!(left.iter().copied().eq((0..points.len()).step_by(3)));
     }
 }

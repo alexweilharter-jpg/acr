@@ -126,26 +126,31 @@ pub fn find(w: &mut World, x: i32, y: i32, kind: u8) -> Option<usize> {
     if x <= 0 || y <= 0 {
         return None;
     }
-    let (cx, cy) = (x >> 7, y >> 7);
     for r in 0..12i32 {
+        // Of equal distance the map's sources come first, then the lower number.
         let mut best = w.sources.find_in_ring(x, y, kind, r);
-        for (k, s) in w.sprites.iter().enumerate() {
-            if s.removed || ((s.x >> 7) - cx).abs().max(((s.y >> 7) - cy).abs()) != r {
-                continue;
+        sprites_in_ring(w, x, y, kind, r, |d, k| {
+            if best.is_none_or(|b| d < b.0 || d == b.0 && b.1 >= SPRITES && k < b.1) {
+                best = Some((d, k));
             }
-            if w.sprite_char(s).and_then(|c| c.res_type) == Some(kind) {
-                let d = norma(s.x - x, s.y - y);
-                if best.is_none_or(|b| d < b.0) {
-                    best = Some((d, SPRITES + k));
-                }
-            }
-        }
+        });
         if let Some((_, k)) = best {
             return Some(k);
         }
     }
     w.random.rando();
     None
+}
+
+/// Calls `f` with the distance and source number of the fields and carcasses that supply `kind`
+/// in ring `r` of 128 px cells around `(x, y)`, in no particular order.
+fn sprites_in_ring(w: &World, x: i32, y: i32, kind: u8, r: i32, mut f: impl FnMut(i32, usize)) {
+    w.sprite_cells.in_ring(&w.sprites, x, y, r, |k| {
+        let s = &w.sprites[k];
+        if !s.removed && w.sprite_char(s).and_then(|c| c.res_type) == Some(kind) {
+            f(norma(s.x - x, s.y - y), SPRITES + k);
+        }
+    });
 }
 
 /// ACR (not in the original): how many peasants share one source before others look for
@@ -175,7 +180,9 @@ fn workers(w: &World, except: usize) -> std::collections::HashMap<usize, usize> 
 /// y)` within [`SPREAD_RINGS`] rings, else the nearest one as the original.
 pub fn find_spread(w: &mut World, x: i32, y: i32, kind: u8, except: usize) -> Option<usize> {
     if x > 0 && y > 0 {
-        let load = workers(w, except);
+        // Counted once a source is found: a search in vain (60 at a time for a hunter whose prey
+        // left no carcass yet, `combat::hunt`) needs none.
+        let mut load = None;
         let (cx, cy) = (x >> 7, y >> 7);
         for r in 0..SPREAD_RINGS {
             let mut ring: Vec<(i32, usize)> = Vec::new();
@@ -192,17 +199,11 @@ pub fn find_spread(w: &mut World, x: i32, y: i32, kind: u8, except: usize) -> Op
                     }
                 }
             }
-            for (k, s) in w.sprites.iter().enumerate() {
-                if s.removed || ((s.x >> 7) - cx).abs().max(((s.y >> 7) - cy).abs()) != r {
-                    continue;
-                }
-                if w.sprite_char(s).and_then(|c| c.res_type) == Some(kind) {
-                    ring.push((norma(s.x - x, s.y - y), SPRITES + k));
-                }
-            }
+            sprites_in_ring(w, x, y, kind, r, |d, k| ring.push((d, k)));
             ring.sort_unstable();
             for (_, k) in ring {
                 let cap = if k >= SPRITES { FIELD_WORKERS } else { TREE_WORKERS };
+                let load = load.get_or_insert_with(|| workers(w, except));
                 if load.get(&k).copied().unwrap_or(0) < cap {
                     return Some(k);
                 }

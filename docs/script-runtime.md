@@ -345,7 +345,8 @@ The original saves less, through `GetDataForSave`/`SetSaveData` and the register
 * **Performance**: the AI DLLs are debug builds and call `CleanGroup` for every group of every
   area, thousands of times a tick, so the interpreter is the largest part of a tick with
   computer players. Running by blocks made a two-AI random map (4000 ticks) 2.3 times as fast.
-  `acr mission-run` prints the slowest ticks and the most called functions.
+  `acr mission-run` prints the slowest ticks with the parts (`acr_sim::prof`) they spent their
+  time in, the most called functions, and the state hash every 1000 ticks to compare two builds.
 * **Wild pointers**: a handle at an unmapped address counts as no handle. `May.dll` looks up the
   group of area 0xFFFE when a building stands on a spot without an area (mission `Cortez1`); the
   original read another heap block there and ignored the call, ACR used to stop that AI for good.

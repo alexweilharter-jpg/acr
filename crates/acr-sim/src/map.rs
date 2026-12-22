@@ -116,9 +116,31 @@ impl LockMap {
         }
     }
 
+    /// The `len` cells from `(x, y)` on, one bit each, the first the lowest; at most 63, all on the map.
+    #[inline]
+    pub(crate) fn row(&self, x: i32, y: i32, len: i32) -> u64 {
+        let i = y as usize * self.width as usize + x as usize;
+        let (word, shift) = (i >> 6, i & 63);
+        let next = if shift + len as usize > 64 { self.bits[word + 1] << (64 - shift) } else { 0 };
+        (self.bits[word] >> shift | next) & ((1 << len) - 1)
+    }
+
+    /// Any blocked cell in a row of cells that are all on the map.
+    #[inline]
+    fn row_blocked(&self, mut x: i32, y: i32, mut len: i32) -> bool {
+        while len > 63 {
+            if self.row(x, y, 63) != 0 {
+                return true;
+            }
+            (x, len) = (x + 63, len - 63);
+        }
+        self.row(x, y, len) != 0
+    }
+
     /// `CheckHLine` (0x5336c5).
+    #[inline]
     pub fn check_hline(&self, x: i32, y: i32, len: i32) -> bool {
-        (0..len).any(|i| self.check_pt(x + i, y))
+        len > 0 && (x < 0 || y < 0 || x + len > self.width || y >= self.height || self.row_blocked(x, y, len))
     }
 
     /// `CheckVLine` (0x533710): stricter at the edges than `CheckPt` (x or y ≤ 0 is blocked)
@@ -130,9 +152,17 @@ impl LockMap {
         (0..len).any(|i| self.check_pt(x, y + i))
     }
 
-    /// `CheckBar` (0x533808): any blocked cell in the `lx × ly` box.
+    /// `CheckBar` (0x533808): any blocked cell in the `lx × ly` box, column by column
+    /// ([`LockMap::check_vline`]) in the original.
+    #[inline]
     pub fn check_bar(&self, x: i32, y: i32, lx: i32, ly: i32) -> bool {
-        (0..lx).any(|i| self.check_vline(x + i, y, ly))
+        lx > 0
+            && (x <= 0
+                || y <= 0
+                || y + ly > self.height
+                || x + lx > self.width
+                || ly > 24
+                || (y..y + ly).any(|row| self.row_blocked(x, row, lx)))
     }
 
     pub fn set_rect(&mut self, x: i32, y: i32, w: i32, h: i32) {
@@ -716,6 +746,34 @@ fn lock_by_terrain(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The row by row checks against the original's cell by cell ones, edges included.
+    #[test]
+    fn line_and_box_checks_read_every_cell() {
+        let mut rnd = crate::rng::SyncRandom::new(7);
+        let mut below = |n: i32| (rnd.rando() * n) >> 15;
+        for round in 0..60 {
+            let mut m = LockMap::new(20 + below(120), 20 + below(60));
+            for _ in 0..below(40) * round {
+                m.set_pt(below(m.width), below(m.height));
+            }
+            let vline = |x: i32, y: i32, len: i32| {
+                x <= 0
+                    || y <= 0
+                    || y + len > m.height
+                    || x >= m.width
+                    || len > 24
+                    || (0..len).any(|i| m.check_pt(x, y + i))
+            };
+            for _ in 0..3000 {
+                let (x, y) = (below(m.width + 8) - 4, below(m.height + 8) - 4);
+                let (lx, ly) =
+                    (below(if round % 4 == 0 { 140 } else { 7 }), below(if round % 5 == 0 { 27 } else { 7 }));
+                assert_eq!(m.check_hline(x, y, lx), (0..lx).any(|i| m.check_pt(x + i, y)), "{x} {y} {lx}");
+                assert_eq!(m.check_bar(x, y, lx, ly), (0..lx).any(|i| vline(x + i, y, ly)), "{x} {y} {lx} {ly}");
+            }
+        }
+    }
 
     fn flat(shift: u8, h: i16) -> Heights {
         let stride = (256usize << shift) + 1;

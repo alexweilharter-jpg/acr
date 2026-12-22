@@ -215,6 +215,10 @@ This is not A* (0x534031):
    (0x533854). Each follower accumulates the cross product of its steps with the line. A
    follower finishes when that sum returns to ≤ 0 past the exit point. The left follower
    wins a tie in the same step. Each follower may take at most 4088 steps.
+
+   ACR ends a search whose followers both walk in circles (same cell and direction as at an
+   earlier step) at once: they would only repeat themselves up to the limit. The outcome is that
+   of reaching it (`path::Circle`).
 4. String pulling on the winner's trace:
    - The start is the trace point with the largest pseudo-angle deviation from the line
      direction (2048 per turn, 0x4ef9c8).

@@ -86,6 +86,35 @@ impl Mover {
 /// `GetNeighbourMask` (0x533854) for the box `(x, y, l, l)`, `l > 2`: whether a step in each
 /// of the 8 directions enters a blocked cell. Entries 8..16 repeat 0..8.
 fn neighbour_mask(m: &LockMap, x: i32, y: i32, l: i32) -> [bool; 16] {
+    // Off the edges, where the checks treat border cells differently, the cells of the box
+    // and those around it are read row by row.
+    if x > 1 && y > 1 && x + l < m.width && y + l < m.height && (2..=24).contains(&l) {
+        let row = |i: i32| m.row(x - 1, y - 1 + i, l + 2);
+        let (top, bottom) = (row(0), row(l + 1));
+        // The box's rows without the last and without the first one.
+        let (first, last) = (row(1), row(l));
+        let inner = (2..l).fold(0, |or, i| or | row(i));
+        let (upper, lower) = (first | inner, inner | last);
+        let left = |bits: u64| bits & 1 != 0;
+        let right = |bits: u64| bits >> (l + 1) & 1 != 0;
+        // The `l` cells of a row from bit `at` on.
+        let part = |bits: u64, at: i32| bits >> at & ((1 << l) - 1) != 0;
+        let r = [
+            part(top, 1),
+            part(top, 2) || right(upper),
+            right(upper | lower),
+            part(bottom, 2) || right(lower),
+            part(bottom, 1),
+            part(bottom, 0) || left(lower),
+            left(upper | lower),
+            part(top, 0) || left(upper),
+        ];
+        return std::array::from_fn(|i| r[i & 7]);
+    }
+    neighbour_mask_at_edge(m, x, y, l)
+}
+
+fn neighbour_mask_at_edge(m: &LockMap, x: i32, y: i32, l: i32) -> [bool; 16] {
     let mut r = [false; 16];
     r[0] = m.check_hline(x, y - 1, l);
     r[4] = m.check_hline(x, y + l, l);
@@ -166,6 +195,33 @@ pub fn find_best_position(m: &LockMap, u: Mover, target: &mut (i32, i32), radius
         y0 -= 1;
     }
     false
+}
+
+/// Notices when a wall follower walks in a circle. Its next step depends on nothing but its
+/// cell and direction, so once both are what they were at an earlier step it repeats the steps
+/// since then for ever, and as none of them crossed the line, none will. (Brent's algorithm: the
+/// step compared with moves on at every power of two.)
+struct Circle {
+    seen: Option<((i32, i32), usize)>,
+    /// The step number from which on `seen` moves on.
+    next: usize,
+    closed: bool,
+}
+
+impl Circle {
+    fn new() -> Self {
+        Self { seen: None, next: 0, closed: false }
+    }
+
+    fn step(&mut self, i: usize, cell: (i32, i32), dir: usize) {
+        let now = Some((cell, dir));
+        if self.seen == now {
+            self.closed = true;
+        } else if i >= self.next {
+            self.seen = now;
+            self.next = 2 * i;
+        }
+    }
 }
 
 /// Result of [`create_pre_path`]: whether points were added, and whether a search ran
@@ -304,8 +360,10 @@ pub fn create_pre_path(m: &LockMap, u: Mover, st: &mut PathState, rnd: &mut Sync
     }
     let mut dir_l = (d & 7) as usize;
 
-    let mut trace_r = vec![(0, 0); MAX_TRACE + 2];
-    let mut trace_l = vec![(0, 0); MAX_TRACE + 2];
+    // The cells by step number; the followers' first step is `i + 1`.
+    let mut trace_r = vec![(0, 0); i + 1];
+    let mut trace_l = trace_r.clone();
+    let (mut circle_r, mut circle_l) = (Circle::new(), Circle::new());
     let (mut vis_r, mut vis_l) = (Vec::new(), Vec::new());
     let (mut cum_r, mut cum_l, mut prev_r, mut prev_l) = (0i32, 0i32, 0i32, 0i32);
     // Water: whether the follower's last cell was visible, whether a visible run is on, and
@@ -325,69 +383,79 @@ pub fn create_pre_path(m: &LockMap, u: Mover, st: &mut PathState, rnd: &mut Sync
         }
     };
     while i < MAX_TRACE && l_alive && r_alive {
-        // Right follower: obstacle on its left, goes round clockwise.
-        let mask = neighbour_mask(m, r.0 - 1, r.1 - 1, l2);
-        let mut d = (dir_r + 6) & 7;
-        let mut c = 0;
-        while c < 6 && mask[d] {
-            d += 1;
-            c += 1;
-        }
-        dir_r = d & 7;
         i += 1;
-        let (dx, dy) = (DX[dir_r], DY[dir_r]);
-        cum_r += sdx * dy - sdy * dx;
-        r = (r.0 + dx, r.1 + dy);
-        trace_r[i] = r;
-        let a = normalise_angle(pseudo_angle(r.0 - x, r.1 - y) - ang0);
-        if a > max_ar {
-            max_ar = a;
-            base_r = i;
-        }
-        if water {
-            track(open_to_target(&mask, r), &mut seen_r, &mut run_r, &mut end_r, i);
-        } else if visible(r, dir_r) {
-            vis_r.push(i);
+        // Right follower: obstacle on its left, goes round clockwise.
+        if !circle_r.closed {
+            let mask = neighbour_mask(m, r.0 - 1, r.1 - 1, l2);
+            let mut d = (dir_r + 6) & 7;
+            let mut c = 0;
+            while c < 6 && mask[d] {
+                d += 1;
+                c += 1;
+            }
+            dir_r = d & 7;
+            let (dx, dy) = (DX[dir_r], DY[dir_r]);
+            cum_r += sdx * dy - sdy * dx;
+            r = (r.0 + dx, r.1 + dy);
+            trace_r.push(r);
+            let a = normalise_angle(pseudo_angle(r.0 - x, r.1 - y) - ang0);
+            if a > max_ar {
+                max_ar = a;
+                base_r = i;
+            }
+            if water {
+                track(open_to_target(&mask, r), &mut seen_r, &mut run_r, &mut end_r, i);
+            } else if visible(r, dir_r) {
+                vis_r.push(i);
+            }
+            if cum_r <= 0 && prev_r >= 0 && past(r) {
+                if !seen_r {
+                    end_r = i;
+                }
+                r_alive = false;
+                choose_r = true;
+            }
+            prev_r = cum_r;
+            circle_r.step(i, r, dir_r);
         }
         // Left follower: the mirror image.
-        let mask = neighbour_mask(m, l.0 - 1, l.1 - 1, l2);
-        let mut d = ((dir_l + 2) & 7) + 8;
-        let mut c = 0;
-        while c < 6 && mask[d] {
-            d -= 1;
-            c += 1;
-        }
-        dir_l = d & 7;
-        let (dx, dy) = (DX[dir_l], DY[dir_l]);
-        cum_l += sdy * dx - sdx * dy;
-        l = (l.0 + dx, l.1 + dy);
-        trace_l[i] = l;
-        let a = normalise_angle(ang0 - pseudo_angle(l.0 - x, l.1 - y));
-        if a > max_al {
-            max_al = a;
-            base_l = i;
-        }
-        if water {
-            track(open_to_target(&mask, l), &mut seen_l, &mut run_l, &mut end_l, i);
-        } else if visible(l, dir_l) {
-            vis_l.push(i);
-        }
-        if cum_r <= 0 && prev_r >= 0 && past(r) {
-            if !seen_r {
-                end_r = i;
+        if !circle_l.closed {
+            let mask = neighbour_mask(m, l.0 - 1, l.1 - 1, l2);
+            let mut d = ((dir_l + 2) & 7) + 8;
+            let mut c = 0;
+            while c < 6 && mask[d] {
+                d -= 1;
+                c += 1;
             }
-            r_alive = false;
-            choose_r = true;
-        }
-        prev_r = cum_r;
-        if cum_l <= 0 && prev_l >= 0 && past(l) {
-            if !seen_l {
-                end_l = i;
+            dir_l = d & 7;
+            let (dx, dy) = (DX[dir_l], DY[dir_l]);
+            cum_l += sdy * dx - sdx * dy;
+            l = (l.0 + dx, l.1 + dy);
+            trace_l.push(l);
+            let a = normalise_angle(ang0 - pseudo_angle(l.0 - x, l.1 - y));
+            if a > max_al {
+                max_al = a;
+                base_l = i;
             }
-            l_alive = false;
-            choose_r = false;
+            if water {
+                track(open_to_target(&mask, l), &mut seen_l, &mut run_l, &mut end_l, i);
+            } else if visible(l, dir_l) {
+                vis_l.push(i);
+            }
+            if cum_l <= 0 && prev_l >= 0 && past(l) {
+                if !seen_l {
+                    end_l = i;
+                }
+                l_alive = false;
+                choose_r = false;
+            }
+            prev_l = cum_l;
+            circle_l.step(i, l, dir_l);
         }
-        prev_l = cum_l;
+        // Both only repeat themselves: the original walks on to the limit and gives up there.
+        if circle_r.closed && circle_l.closed {
+            i = MAX_TRACE;
+        }
     }
     if i >= MAX_TRACE - 1 {
         st.delay = ((if water { 64 } else { 200 }) + (rnd.rando() & 15)) as u8;
@@ -522,6 +590,40 @@ mod tests {
 
     fn open_map() -> LockMap {
         LockMap::new(64, 64)
+    }
+
+    /// In a closed room both followers walk in circles. The search gives up as if they had
+    /// walked to the limit: the same waiting time and random numbers.
+    #[test]
+    fn no_way_out_of_a_closed_room() {
+        let mut m = open_map();
+        m.set_rect(10, 10, 14, 14);
+        m.clr_rect(11, 11, 12, 12);
+        for (water, wait) in [(false, 200), (true, 64)] {
+            let u = Mover { x: 16, y: 16, lx: 1, water };
+            let (mut st, mut rnd, mut expected) = (PathState::default(), SyncRandom::new(9), SyncRandom::new(9));
+            let r = create_pre_path(&m, u, &mut st, &mut rnd, 50, 40);
+            assert_eq!((r.found, r.searched), (false, !water));
+            assert_eq!(i32::from(st.delay), wait + (expected.rando() & 15));
+            assert_eq!(rnd.rando(), expected.rando());
+        }
+    }
+
+    /// The masks read row by row against the original's single checks.
+    #[test]
+    fn neighbour_masks_match_the_single_checks() {
+        let mut rnd = SyncRandom::new(3);
+        let mut below = |n: i32| (rnd.rando() * n) >> 15;
+        for _ in 0..200 {
+            let mut m = open_map();
+            for _ in 0..below(1200) {
+                m.set_pt(below(64), below(64));
+            }
+            for _ in 0..200 {
+                let (x, y, l) = (below(70) - 3, below(70) - 3, 2 + below(8));
+                assert_eq!(neighbour_mask(&m, x, y, l), neighbour_mask_at_edge(&m, x, y, l), "{x} {y} {l}");
+            }
+        }
     }
 
     #[test]
