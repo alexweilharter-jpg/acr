@@ -14,6 +14,9 @@ pub const PAGE_SIZE: u32 = 1 << PAGE_BITS;
 const PAGE_MASK: u32 = PAGE_SIZE - 1;
 const PAGE_COUNT: usize = 1 << (32 - PAGE_BITS);
 
+/// A page; the fixed size spares the bounds check of every access.
+type Page = [u8; PAGE_SIZE as usize];
+
 /// Access to an unmapped guest address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Fault {
@@ -30,9 +33,24 @@ impl std::error::Error for Fault {}
 
 pub type Result<T> = std::result::Result<T, Fault>;
 
-#[derive(Clone)]
 pub struct Memory {
-    pages: Vec<Option<Box<[u8]>>>,
+    pages: Box<[Option<Box<Page>>; PAGE_COUNT]>,
+}
+
+/// Copies page by page on the heap (a derived `Clone` would build the arrays on the stack).
+impl Clone for Memory {
+    fn clone(&self) -> Self {
+        let mut copy = Self::new();
+        for (to, from) in copy.pages.iter_mut().zip(self.pages.iter()) {
+            *to = from.as_ref().map(|page| boxed(page.to_vec()));
+        }
+        copy
+    }
+}
+
+/// A page from its bytes.
+fn boxed(bytes: Vec<u8>) -> Box<Page> {
+    bytes.try_into().expect("one page")
 }
 
 impl Default for Memory {
@@ -55,7 +73,8 @@ fn split(addr: u32) -> (usize, usize) {
 
 impl Memory {
     pub fn new() -> Self {
-        Self { pages: (0..PAGE_COUNT).map(|_| None).collect() }
+        let pages: Vec<Option<Box<Page>>> = (0..PAGE_COUNT).map(|_| None).collect();
+        Self { pages: pages.try_into().expect("one slot per page") }
     }
 
     /// Maps zeroed pages covering `addr..addr + len`. Already mapped pages are kept as they are.
@@ -68,7 +87,7 @@ impl Memory {
         for page in first..=last {
             let slot = &mut self.pages[page as usize];
             if slot.is_none() {
-                *slot = Some(vec![0; PAGE_SIZE as usize].into_boxed_slice());
+                *slot = Some(boxed(vec![0; PAGE_SIZE as usize]));
             }
         }
     }
@@ -95,18 +114,22 @@ impl Memory {
         (addr >> PAGE_BITS..=last >> PAGE_BITS).all(|p| self.pages[p as usize].is_some())
     }
 
-    fn page(&self, addr: u32) -> Result<&[u8]> {
+    #[inline]
+    fn page(&self, addr: u32) -> Result<&Page> {
         self.pages[split(addr).0].as_deref().ok_or(Fault { addr })
     }
 
-    fn page_mut(&mut self, addr: u32) -> Result<&mut [u8]> {
+    #[inline]
+    fn page_mut(&mut self, addr: u32) -> Result<&mut Page> {
         self.pages[split(addr).0].as_deref_mut().ok_or(Fault { addr })
     }
 
+    #[inline]
     pub fn read_u8(&self, addr: u32) -> Result<u8> {
         Ok(self.page(addr)?[split(addr).1])
     }
 
+    #[inline]
     pub fn write_u8(&mut self, addr: u32, value: u8) -> Result<()> {
         let off = split(addr).1;
         self.page_mut(addr)?[off] = value;
@@ -114,45 +137,63 @@ impl Memory {
     }
 
     /// Reads `N` bytes; the fast path stays within one page.
+    #[inline]
     fn read_array<const N: usize>(&self, addr: u32) -> Result<[u8; N]> {
         let off = split(addr).1;
         if off + N <= PAGE_SIZE as usize {
             return Ok(self.page(addr)?[off..off + N].try_into().unwrap());
         }
+        self.read_across(addr)
+    }
+
+    #[cold]
+    fn read_across<const N: usize>(&self, addr: u32) -> Result<[u8; N]> {
         let mut out = [0; N];
         self.read_bytes(addr, &mut out)?;
         Ok(out)
     }
 
+    #[inline]
     fn write_array<const N: usize>(&mut self, addr: u32, bytes: [u8; N]) -> Result<()> {
         let off = split(addr).1;
         if off + N <= PAGE_SIZE as usize {
             self.page_mut(addr)?[off..off + N].copy_from_slice(&bytes);
             return Ok(());
         }
+        self.write_across(addr, bytes)
+    }
+
+    #[cold]
+    fn write_across<const N: usize>(&mut self, addr: u32, bytes: [u8; N]) -> Result<()> {
         self.write_bytes(addr, &bytes)
     }
 
+    #[inline]
     pub fn read_u16(&self, addr: u32) -> Result<u16> {
         self.read_array(addr).map(u16::from_le_bytes)
     }
 
+    #[inline]
     pub fn read_u32(&self, addr: u32) -> Result<u32> {
         self.read_array(addr).map(u32::from_le_bytes)
     }
 
+    #[inline]
     pub fn read_u64(&self, addr: u32) -> Result<u64> {
         self.read_array(addr).map(u64::from_le_bytes)
     }
 
+    #[inline]
     pub fn write_u16(&mut self, addr: u32, value: u16) -> Result<()> {
         self.write_array(addr, value.to_le_bytes())
     }
 
+    #[inline]
     pub fn write_u32(&mut self, addr: u32, value: u32) -> Result<()> {
         self.write_array(addr, value.to_le_bytes())
     }
 
+    #[inline]
     pub fn write_u64(&mut self, addr: u32, value: u64) -> Result<()> {
         self.write_array(addr, value.to_le_bytes())
     }
@@ -193,6 +234,17 @@ impl Memory {
             done += n;
         }
         Ok(())
+    }
+
+    /// Writes `count` copies of `unit` one after the other, starting at `addr`, as far as the
+    /// page of `addr` holds whole ones; returns how many it wrote.
+    pub fn fill_units(&mut self, addr: u32, unit: &[u8], count: u32) -> Result<u32> {
+        let off = split(addr).1;
+        let n = (count as usize).min((PAGE_SIZE as usize - off) / unit.len());
+        for slot in self.page_mut(addr)?[off..off + n * unit.len()].chunks_exact_mut(unit.len()) {
+            slot.copy_from_slice(unit);
+        }
+        Ok(n as u32)
     }
 
     /// Reads a NUL-terminated byte string of at most `max` bytes (without the terminator).

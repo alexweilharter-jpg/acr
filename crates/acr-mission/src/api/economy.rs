@@ -745,7 +745,7 @@ mod tests {
         let mut cpu = Cpu::new();
         cpu.regs[usize::from(acr_script::x86::decode::reg::ESP)] = STACK;
         let mut heap = Heap::new(0x2_0000, 0x3_0000);
-        let mut raw = HostCall { dll: "test", name, cpu: &mut cpu, mem: &mut mem, heap: &mut heap };
+        let mut raw = HostCall { dll: "test", name, cpu: &mut cpu, mem: &mut mem, heap: &mut heap, memo: &mut 0 };
         let (mut commands, mut events) = (Vec::new(), Vec::new());
         let mut api =
             Api { st: &mut st, world, commands: &mut commands, events: &mut events, caller, vm: 0, dip: None };
@@ -777,7 +777,7 @@ mod tests {
         let mut cpu = Cpu::new();
         cpu.regs[usize::from(acr_script::x86::decode::reg::ESP)] = STACK;
         let mut heap = Heap::new(0x2_0000, 0x3_0000);
-        let mut raw = HostCall { dll: "test", name, cpu: &mut cpu, mem: &mut mem, heap: &mut heap };
+        let mut raw = HostCall { dll: "test", name, cpu: &mut cpu, mem: &mut mem, heap: &mut heap, memo: &mut 0 };
         let (mut commands, mut events) = (Vec::new(), Vec::new());
         let mut api =
             Api { st, world, commands: &mut commands, events: &mut events, caller: Caller::Mission, vm: 0, dip: None };
@@ -798,7 +798,7 @@ mod tests {
         let mut cpu = Cpu::new();
         cpu.regs[usize::from(acr_script::x86::decode::reg::ESP)] = STACK;
         let mut heap = Heap::new(0x2_0000, 0x3_0000);
-        let mut raw = HostCall { dll: "test", name, cpu: &mut cpu, mem: &mut mem, heap: &mut heap };
+        let mut raw = HostCall { dll: "test", name, cpu: &mut cpu, mem: &mut mem, heap: &mut heap, memo: &mut 0 };
         let (mut commands, mut events) = (Vec::new(), Vec::new());
         let mut api = Api {
             st: &mut st,

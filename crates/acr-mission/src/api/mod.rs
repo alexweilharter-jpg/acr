@@ -156,8 +156,14 @@ pub struct Api<'a> {
 
 impl Host for Api<'_> {
     fn call(&mut self, raw: &mut HostCall<'_>) -> Result<u32> {
+        // The name is looked up at the first call of an import; `memo` holds the index + 1.
+        if *raw.memo == 0
+            && let Some(i) = function_index(raw.name)
+        {
+            *raw.memo = i as u32 + 1;
+        }
         let mut call = Call { raw };
-        let Some(i) = function_index(call.name()) else {
+        let Some(i) = (*call.raw.memo as usize).checked_sub(1) else {
             *self.st.unknown_calls.entry(call.name().to_owned()).or_default() += 1;
             return Ok(0);
         };

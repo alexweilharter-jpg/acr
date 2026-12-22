@@ -84,6 +84,9 @@ pub struct Scripts {
     answers: Vec<u32>,
     /// A question is open: the tick has to be rerun after the answer.
     waiting: bool,
+    /// Orders given before the open question in the same tick, by the loading scripts or
+    /// DipServer: they do not run again, so the rerun takes their orders from here.
+    held: Vec<Command>,
     /// Entries of `ai_started` already handed out by [`Scripts::ai_requests`].
     ai_requests_seen: usize,
     /// `CenterFound` per nation: the AI city has seen a peasant.
@@ -113,6 +116,7 @@ impl Scripts {
             errors: Vec::new(),
             answers: Vec::new(),
             waiting: false,
+            held: Vec::new(),
             ai_requests_seen: 0,
             center_found: [false; 8],
             trace: false,
@@ -323,7 +327,8 @@ impl Scripts {
         }
         let mission = self.mission.is_some();
         self.state.sync_desant(world, mission);
-        let mut commands = std::mem::take(&mut self.state.pending_commands);
+        let mut commands = std::mem::take(&mut self.held);
+        commands.append(&mut self.state.pending_commands);
         api::run_production(&mut self.state, world);
         // The step that is about to run has `tmtmt` = tick + 1.
         let tmtmt = world.tick.0 + 1;
@@ -335,6 +340,7 @@ impl Scripts {
                 self.run_diplomacy(world, &mut commands);
             }
             if !self.run_mission(world, &mut commands) {
+                self.held = commands;
                 return Vec::new();
             }
             self.state.after_script();
@@ -569,5 +575,56 @@ pub fn describe(e: &MissionEvent) -> String {
         MissionEvent::Camera { x, y } => format!("camera to ({x}, {y})"),
         MissionEvent::Diplomacy { command } => format!("diplomacy: {}", texts::cp1252(command)),
         MissionEvent::Error { title, text } => format!("error: {title}: {text}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use acr_script::test_dll::{BASE, CODE_RVA, TestDll, call_iat};
+    use acr_sim::Command;
+    use acr_sim::world::EntityId;
+
+    use super::*;
+
+    /// A mission whose `ProcessScenary` returns `AskQuestion("Q")`.
+    fn asking_mission() -> Vec<u8> {
+        let dll = TestDll { imports: vec![("dmcr.exe", vec!["AskQuestion"])] };
+        // 0: the entry point (`mov eax, 1; ret 12`); 0x10: `ProcessScenary`; 0x40: the id.
+        let mut code = vec![0xB8, 1, 0, 0, 0, 0xC2, 12, 0];
+        code.resize(0x10, 0x90);
+        code.push(0x68);
+        code.extend((BASE + CODE_RVA + 0x40).to_le_bytes());
+        call_iat(&mut code, dll.iat("AskQuestion"));
+        code.extend([0x83, 0xC4, 4, 0xC3]);
+        code.resize(0x40, 0x90);
+        code.extend(b"Q\0");
+        dll.build(&code, &[("ProcessScenary", 0x10)])
+    }
+
+    /// The tick a question interrupts is rerun after the answer, with the orders that were
+    /// already given in it.
+    #[test]
+    fn orders_before_a_question_survive_it() {
+        let mut world = World::new(acr_sim::map::MapGrid::open(1).into(), Default::default(), Default::default());
+        let texts = b"#Q Title\r\nYes or no?\r\n";
+        let map = M3dMap::default();
+        let mut scripts = Scripts::new(&map, &world, texts, ScriptSetup::default());
+        scripts.load_mission(&mut world, &asking_mission(), "test.dll").unwrap();
+        assert!(scripts.asks);
+        world.tick.0 = SCRIPT_PERIOD - 2;
+        let order = Command::Stop { player: 0, units: vec![EntityId(1)] };
+        scripts.state.pending_commands.push(order.clone());
+
+        assert!(scripts.tick(&mut world).is_empty());
+        assert!(scripts.waiting());
+        assert!(matches!(scripts.take_events()[..], [MissionEvent::Question { .. }]));
+        // Nothing runs until the answer.
+        assert!(scripts.tick(&mut world).is_empty());
+        scripts.answer(1);
+        assert_eq!(scripts.tick(&mut world), [order]);
+        assert!(!scripts.waiting() && scripts.errors().is_empty(), "{:?}", scripts.errors());
+        // Not a second time.
+        world.tick.0 += 1;
+        assert!(scripts.tick(&mut world).is_empty());
     }
 }

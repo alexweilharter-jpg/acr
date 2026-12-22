@@ -45,6 +45,8 @@ pub struct Thunk {
     pub dll: String,
     pub name: String,
     pub binding: Binding,
+    /// [`HostCall::memo`](crate::runtime::HostCall::memo).
+    pub memo: u32,
 }
 
 /// Emulated Win32 process state shared by the shims.
@@ -134,7 +136,7 @@ impl Process {
                 } else {
                     Binding::Host
                 };
-                Thunk { dll: i.dll.clone(), name, binding }
+                Thunk { dll: i.dll.clone(), name, binding, memo: 0 }
             })
             .collect();
         Self {
@@ -287,7 +289,7 @@ impl Ctx<'_> {
         if (self.p.thunks.len() as u32 + 2) * THUNK_STRIDE >= THUNK_AREA {
             return Err(unsupported("GetProcAddress", "out of thunks"));
         }
-        self.p.thunks.push(Thunk { dll: "KERNEL32.dll".into(), name, binding: Binding::Shim(s) });
+        self.p.thunks.push(Thunk { dll: "KERNEL32.dll".into(), name, binding: Binding::Shim(s), memo: 0 });
         Ok(LoadedImage::thunk(self.p.thunks.len() - 1))
     }
 }

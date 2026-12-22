@@ -23,6 +23,7 @@ use crate::loader::{self, LoadedImage, THUNK_AREA, THUNK_BASE, THUNK_STRIDE};
 use crate::memory::{Fault, Memory};
 use crate::pe::{PeError, PeImage};
 use crate::seh;
+use crate::x86::block::{BlockCache, Lazy};
 use crate::x86::decode::{MAX_INSN_LEN, reg};
 use crate::x86::{Cpu, DecodeError, Exception, Insn, decode};
 
@@ -106,6 +107,9 @@ pub struct HostCall<'a> {
     pub mem: &'a mut Memory,
     /// The guest heap, for functions that allocate (`_ExMalloc`).
     pub heap: &'a mut Heap,
+    /// What the host remembers about this import, 0 at first: its position in the host's
+    /// function table, so that the name is looked up only once.
+    pub memo: &'a mut u32,
 }
 
 impl HostCall<'_> {
@@ -142,13 +146,19 @@ impl Host for NoHost {
     }
 }
 
-/// Decoded instructions of the image, indexed by address.
-#[derive(Debug, Clone)]
-struct CodeCache {
-    base: u32,
-    /// `slot[addr - base]`: 0 = not decoded, else index + 1 into `insns`.
-    slot: Vec<u32>,
-    insns: Vec<Insn>,
+/// Decodes the instruction at `eip`.
+fn fetch(mem: &Memory, eip: u32) -> Result<Insn> {
+    let mut buf = [0u8; MAX_INSN_LEN];
+    let mut n = 0;
+    while n < MAX_INSN_LEN {
+        match mem.read_u8(eip.wrapping_add(n as u32)) {
+            Ok(b) => buf[n] = b,
+            Err(_) if n > 0 => break,
+            Err(e) => return Err(Error::Cpu { exception: Exception::Fault(e), eip }),
+        }
+        n += 1;
+    }
+    decode(&buf[..n], eip).map_err(Error::Decode)
 }
 
 /// One loaded DLL with its own address space and CPU.
@@ -158,7 +168,7 @@ pub struct Machine {
     pub mem: Memory,
     pub image: LoadedImage,
     pub process: Process,
-    cache: CodeCache,
+    blocks: BlockCache,
     /// Instructions executed so far.
     pub steps: u64,
     /// Instruction budget for each [`Machine::call`].
@@ -187,8 +197,8 @@ impl Machine {
         let mut cpu = Cpu::new();
         cpu.fs_base = TEB;
         cpu.regs[usize::from(reg::ESP)] = STACK_TOP - 16;
-        let cache = CodeCache { base: image.base, slot: vec![0; image.size as usize], insns: Vec::new() };
-        Ok(Self { cpu, mem, image, process, cache, steps: 0, step_limit: DEFAULT_STEP_LIMIT, last_error_eip: None })
+        let blocks = BlockCache::new(image.base, image.size);
+        Ok(Self { cpu, mem, image, process, blocks, steps: 0, step_limit: DEFAULT_STEP_LIMIT, last_error_eip: None })
     }
 
     /// Runs the entry point (`_DllMainCRTStartup`) with `DLL_PROCESS_ATTACH`; this
@@ -236,9 +246,11 @@ impl Machine {
     /// Executes until the return sentinel is reached.
     fn run(&mut self, host: &mut dyn Host) -> Result<()> {
         let limit = self.steps.saturating_add(self.step_limit);
+        let mut lazy = Lazy::NONE;
         loop {
             let eip = self.cpu.eip;
             if eip.wrapping_sub(THUNK_BASE) < THUNK_AREA {
+                lazy.settle(&mut self.cpu.eflags);
                 match eip {
                     RETURN_SENTINEL => return Ok(()),
                     seh::SEH_RETURN => self.seh_return()?,
@@ -247,45 +259,28 @@ impl Machine {
                 }
                 continue;
             }
-            let insn = self.fetch(eip)?;
-            self.cpu.execute(&mut self.mem, &insn).map_err(|exception| Error::Cpu { exception, eip })?;
-            self.steps += 1;
+            let decode = |mem: &Memory, at| fetch(mem, at).ok();
+            match self.blocks.run(&mut self.cpu, &mut self.mem, &mut lazy, &mut self.steps, decode) {
+                Some(r) => r.map_err(|exception| self.cpu_error(exception))?,
+                // Outside the image, or no valid instruction.
+                None => {
+                    lazy.settle(&mut self.cpu.eflags);
+                    let insn = fetch(&self.mem, eip)?;
+                    self.cpu.execute(&mut self.mem, &insn).map_err(|exception| Error::Cpu { exception, eip })?;
+                    self.steps += 1;
+                }
+            }
             if self.steps >= limit {
                 return Err(Error::StepLimit(self.step_limit));
             }
         }
     }
 
-    /// Decodes (or looks up) the instruction at `eip`.
-    fn fetch(&mut self, eip: u32) -> Result<Insn> {
-        let off = eip.wrapping_sub(self.cache.base) as usize;
-        if let Some(&s) = self.cache.slot.get(off)
-            && s != 0
-        {
-            return Ok(self.cache.insns[s as usize - 1]);
-        }
-        let mut buf = [0u8; MAX_INSN_LEN];
-        let mut n = 0;
-        while n < MAX_INSN_LEN {
-            match self.mem.read_u8(eip.wrapping_add(n as u32)) {
-                Ok(b) => buf[n] = b,
-                Err(_) if n > 0 => break,
-                Err(e) => return Err(Error::Cpu { exception: Exception::Fault(e), eip }),
-            }
-            n += 1;
-        }
-        let insn = decode(&buf[..n], eip).map_err(Error::Decode)?;
-        if off < self.cache.slot.len() {
-            self.cache.insns.push(insn);
-            self.cache.slot[off] = self.cache.insns.len() as u32;
-        }
-        Ok(insn)
-    }
-
     /// Runs the import bound to the thunk at `eip` and returns to the caller.
     fn dispatch(&mut self, host: &mut dyn Host, eip: u32) -> Result<()> {
         let index = ((eip - THUNK_BASE) / THUNK_STRIDE) as usize;
-        let Some(thunk) = self.process.thunks.get(index).filter(|_| (eip - THUNK_BASE).is_multiple_of(THUNK_STRIDE))
+        let Some(thunk) =
+            self.process.thunks.get_mut(index).filter(|_| (eip - THUNK_BASE).is_multiple_of(THUNK_STRIDE))
         else {
             return Err(Error::Cpu { exception: Exception::Fault(Fault { addr: eip }), eip });
         };
@@ -313,6 +308,7 @@ impl Machine {
                     cpu: &mut self.cpu,
                     mem: &mut self.mem,
                     heap: &mut self.process.heap,
+                    memo: &mut thunk.memo,
                 };
                 (host.call(&mut call)?, 0)
             }
@@ -337,97 +333,7 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const BASE: u32 = 0x1000_0000;
-    const CODE_RVA: u32 = 0x1000;
-
-    /// Builds a minimal DLL: one RWX section with the code at RVA 0x1000, the given imports
-    /// and exports (offsets into the code).
-    struct TestDll {
-        imports: Vec<(&'static str, Vec<&'static str>)>,
-    }
-
-    impl TestDll {
-        /// Import address table slots start at RVA 0x2200, one null-terminated table per DLL.
-        fn iat(&self, name: &str) -> u32 {
-            let mut slot = 0x2200;
-            for (_, funcs) in &self.imports {
-                for f in funcs {
-                    if *f == name {
-                        return BASE + slot;
-                    }
-                    slot += 4;
-                }
-                slot += 4;
-            }
-            panic!("no import {name}")
-        }
-
-        fn build(&self, code: &[u8], exports: &[(&str, u32)]) -> Vec<u8> {
-            let mut d = vec![0u8; 0x2200];
-            let put = |d: &mut Vec<u8>, at: usize, v: u32| d[at..at + 4].copy_from_slice(&v.to_le_bytes());
-            let file = |rva: u32| (rva - CODE_RVA + 0x200) as usize;
-            d[0..2].copy_from_slice(b"MZ");
-            put(&mut d, 0x3C, 0x40);
-            d[0x40..0x44].copy_from_slice(b"PE\0\0");
-            d[0x44..0x46].copy_from_slice(&0x14Cu16.to_le_bytes());
-            d[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
-            d[0x54..0x56].copy_from_slice(&224u16.to_le_bytes());
-            let opt = 0x58;
-            d[opt..opt + 2].copy_from_slice(&0x10Bu16.to_le_bytes());
-            put(&mut d, opt + 16, CODE_RVA);
-            put(&mut d, opt + 28, BASE);
-            put(&mut d, opt + 56, 0x3000);
-            put(&mut d, opt + 60, 0x200);
-            put(&mut d, opt + 92, 16);
-            put(&mut d, opt + 96, 0x2800); // exports
-            put(&mut d, opt + 104, 0x2000); // imports
-            let s = opt + 224;
-            d[s..s + 5].copy_from_slice(b".text");
-            for (off, v) in [(8, 0x2000), (12, CODE_RVA), (16, 0x2000), (20, 0x200), (36, 0xE000_0020)] {
-                put(&mut d, s + off, v);
-            }
-            d[file(CODE_RVA)..file(CODE_RVA) + code.len()].copy_from_slice(code);
-            // Imports: descriptors at 0x2000, lookup tables at 0x2100, IATs at 0x2200,
-            // names from 0x2400.
-            let (mut desc, mut slot, mut name_at) = (0x2000, 0x2100, 0x2400);
-            for (dll, funcs) in &self.imports {
-                put(&mut d, file(desc), slot);
-                put(&mut d, file(desc + 12), name_at);
-                put(&mut d, file(desc + 16), slot + 0x100);
-                d[file(name_at)..file(name_at) + dll.len()].copy_from_slice(dll.as_bytes());
-                name_at += 0x20;
-                for f in funcs {
-                    put(&mut d, file(slot), name_at);
-                    put(&mut d, file(slot + 0x100), name_at);
-                    d[file(name_at) + 2..file(name_at) + 2 + f.len()].copy_from_slice(f.as_bytes());
-                    name_at += 0x20;
-                    slot += 4;
-                }
-                slot += 4;
-                desc += 20;
-            }
-            // Exports: directory at 0x2800, then functions, names, ordinals and strings.
-            let n = exports.len() as u32;
-            for (off, v) in [(16, 1), (20, n), (24, n), (28, 0x2840), (32, 0x2880), (36, 0x28C0)] {
-                put(&mut d, file(0x2800 + off), v);
-            }
-            for (i, (name, off)) in exports.iter().enumerate() {
-                let i = i as u32;
-                put(&mut d, file(0x2840 + 4 * i), CODE_RVA + off);
-                put(&mut d, file(0x2880 + 4 * i), 0x2900 + 0x20 * i);
-                d[file(0x28C0 + 2 * i)..file(0x28C0 + 2 * i) + 2].copy_from_slice(&(i as u16).to_le_bytes());
-                let at = file(0x2900 + 0x20 * i);
-                d[at..at + name.len()].copy_from_slice(name.as_bytes());
-            }
-            d
-        }
-    }
-
-    fn call_iat(code: &mut Vec<u8>, iat: u32) {
-        code.extend_from_slice(&[0xFF, 0x15]);
-        code.extend_from_slice(&iat.to_le_bytes());
-    }
+    use crate::test_dll::{BASE, CODE_RVA, TestDll, call_iat};
 
     /// Host that adds its two arguments.
     struct Adder(Vec<(String, u32, u32)>);

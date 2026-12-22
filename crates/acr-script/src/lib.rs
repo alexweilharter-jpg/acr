@@ -21,4 +21,6 @@ pub mod memory;
 pub mod pe;
 pub mod runtime;
 pub mod seh;
+#[cfg(any(test, feature = "test-dll"))]
+pub mod test_dll;
 pub mod x86;

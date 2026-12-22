@@ -9,3 +9,6 @@ license.workspace = true
 acr-formats.workspace = true
 acr-script.workspace = true
 acr-sim.workspace = true
+
+[dev-dependencies]
+acr-script = { workspace = true, features = ["test-dll"] }

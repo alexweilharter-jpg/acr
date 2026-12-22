@@ -4,11 +4,13 @@
 //! against a [`Memory`]. Flags are computed eagerly and exactly for every flag the
 //! conditional instructions read (CF, PF, ZF, SF, OF; AF for arithmetic). Flags that the
 //! architecture leaves undefined keep their previous value, so execution is deterministic.
-//! The x87 FPU is emulated with `f64` registers (see [`fpu`]).
+//! The x87 FPU is emulated with `f64` registers (see [`fpu`]). [`block`] runs the common
+//! instructions faster, with the same results.
 //!
 //! Nothing here knows about Windows; imported functions are dispatched by
 //! [`crate::runtime`].
 
+pub mod block;
 pub mod decode;
 pub mod fpu;
 
@@ -699,6 +701,17 @@ impl Cpu {
         let size = i.size;
         let step = if self.flag(DF) { size.bytes().wrapping_neg() } else { size.bytes() };
         let (si, di, cx) = (usize::from(reg::ESI), usize::from(reg::EDI), usize::from(reg::ECX));
+        // `rep stos` upwards (clearing arrays, each function's stack frame in a debug build):
+        // page by page; the loop below does what crosses a page.
+        while i.op == Op::Stos && i.rep != Rep::None && !self.flag(DF) && self.regs[cx] > 0 {
+            let value = self.reg(reg::EAX, size).to_le_bytes();
+            let n = mem.fill_units(self.regs[di], &value[..size.bytes() as usize], self.regs[cx])?;
+            if n == 0 {
+                break;
+            }
+            self.regs[di] = self.regs[di].wrapping_add(n * size.bytes());
+            self.regs[cx] -= n;
+        }
         loop {
             if i.rep != Rep::None && self.regs[cx] == 0 {
                 break;
