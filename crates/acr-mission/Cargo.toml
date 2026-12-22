@@ -9,6 +9,9 @@ license.workspace = true
 acr-formats.workspace = true
 acr-script.workspace = true
 acr-sim.workspace = true
+serde = { version = "1", features = ["derive", "rc"] }
+serde_bytes = "0.11"
 
 [dev-dependencies]
 acr-script = { workspace = true, features = ["test-dll"] }
+rmp-serde = "1"

@@ -371,7 +371,7 @@ fn g_open(api: &mut Api, c: &mut Call) -> Result<u32> {
     let path = acr_formats::normalize_path(&c.str(0)?);
     let mode = c.str(1)?;
     if mode.starts_with('w') {
-        api.st.files.insert(path.clone(), Vec::new());
+        api.st.create_file(&path);
     } else if !api.st.files.contains_key(&path) {
         return Ok(0);
     }
@@ -380,7 +380,7 @@ fn g_open(api: &mut Api, c: &mut Call) -> Result<u32> {
 
 fn r_rewrite(api: &mut Api, c: &mut Call) -> Result<u32> {
     let path = acr_formats::normalize_path(&c.str(0)?);
-    api.st.files.insert(path.clone(), Vec::new());
+    api.st.create_file(&path);
     Ok(api.st.open_file(path))
 }
 
@@ -410,6 +410,7 @@ fn r_block_write(api: &mut Api, c: &mut Call) -> Result<u32> {
     let Some((path, pos)) = api.st.open_files.get(&h).cloned() else { return Ok(0) };
     let mut chunk = vec![0; n as usize];
     c.raw.mem.read_bytes(buf, &mut chunk)?;
+    api.st.written.insert(path.clone());
     let f = api.st.files.entry(path.clone()).or_default();
     f.truncate(pos);
     f.extend_from_slice(&chunk);

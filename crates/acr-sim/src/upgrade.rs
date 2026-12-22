@@ -8,6 +8,7 @@
 //! `HEALING` also touch the objects. The `SINGLE_*`, `PERSONALLIFE`, `MOREFARMS_SINGLE` and
 //! `UPSTAGEn` kinds act on the building that researched the upgrade.
 
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::catalog::{Adv, TypeId};
@@ -16,7 +17,7 @@ use crate::tech::{Effect, Select, UpgradeId, Value, ctg};
 use crate::world::{SPEED_SH, World};
 
 /// An upgrade being researched in a building (the `PerformUpgradeLink` order).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Research {
     pub upgrade: UpgradeId,
     /// Progress, from 1, +2 per tick (`Ustage`); done at `stages` (`#TIME`).

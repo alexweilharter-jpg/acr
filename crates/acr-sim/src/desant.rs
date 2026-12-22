@@ -20,9 +20,10 @@ use crate::fixed::Pos;
 use crate::map::LockMap;
 use crate::trig::norma;
 use crate::world::{EntityId, Order, World};
+use serde::{Deserialize, Serialize};
 
 /// `B_DiversionOrder` (0x530 bytes): the transport's passengers and the landing's phase.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Diversion {
     /// `IDX`/`USN` (+0x10/+0x290), `NU` (+0x510).
     pub units: Vec<EntityId>,
@@ -39,7 +40,7 @@ pub struct Diversion {
 }
 
 /// A coast place (`CostPlace`, 21 bytes): coordinates in 16 px cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CostPlace {
     /// The water point (+0, +4).
     pub xw: i32,
@@ -60,7 +61,7 @@ pub struct CostPlace {
 }
 
 /// A computer player's landing setup (`City` fields).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DesantCity {
     /// `AssignDesantStartGroup` (+0xf4e): the start group's units (alive or hidden, in group
     /// order), put here by the script host before every step; `None` without a start group.
@@ -95,7 +96,7 @@ impl Default for DesantCity {
 }
 
 /// The landing data of the world.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Desant {
     pub places: Vec<CostPlace>,
     /// `TopIslands`: the island of each land area; empty without `TOP1`.

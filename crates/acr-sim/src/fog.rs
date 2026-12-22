@@ -7,6 +7,7 @@
 
 use crate::command::PlayerId;
 use crate::world::World;
+use serde::{Deserialize, Serialize};
 
 /// Value a stamp writes.
 pub const STAMP: u16 = 8000;
@@ -33,7 +34,7 @@ fn pattern(v: u8) -> &'static [(i32, i32)] {
 }
 
 /// The fog grid of one viewer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fog {
     width: i32,
     max: (i32, i32),
@@ -42,6 +43,7 @@ pub struct Fog {
     cells: Vec<u16>,
     tmp: Vec<u16>,
     /// Script light spots (`SetLightSpot`): `(x, y, r)` in world pixels, 64 slots.
+    #[serde(with = "crate::saved::array")]
     pub light_spots: [Option<(i32, i32, u8)>; 64],
 }
 

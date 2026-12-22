@@ -11,11 +11,12 @@
 //! The upgrade parser is 0x52f798 (`UnderstandUpgrade`). See `docs/simulation.md`.
 
 use acr_formats::defs::{NationDef, Upgrade};
+use serde::{Deserialize, Serialize};
 
 use crate::catalog::{Catalog, TypeId, resource_index};
 
 /// Index of an upgrade in [`Tech::upgrades`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct UpgradeId(pub u16);
 
 /// Upgrade categories (`CtgUpgrade`, NewUpgrade+0x20), numbered as the parser 0x52f798 sets
@@ -165,7 +166,7 @@ pub struct UpgradeDef {
 }
 
 /// A player's state of one upgrade (NewUpgrade+0x3c bits).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UpgradeState {
     /// Can be researched now.
     pub enabled: bool,

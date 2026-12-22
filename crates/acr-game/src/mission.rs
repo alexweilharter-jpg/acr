@@ -7,14 +7,17 @@
 //! they are answered. Hints, the central text and the end of the game are drawn over the
 //! map ([`crate::mission_ui`]).
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
 use acr_formats::M3dMap;
 use acr_formats::string_table::Texts;
+use acr_mission::saved::SavedScripts;
 use acr_mission::{MissionEvent, ScriptSetup, Scripts};
 use acr_sim::{Command, World};
+use serde::{Deserialize, Serialize};
 
 use crate::acr_missions::AcrMission;
 use crate::mission_ui::Messages;
@@ -89,7 +92,63 @@ pub struct MissionLink {
     history: Vec<HistoryEntry>,
 }
 
+/// What a savegame keeps of a [`MissionLink`] besides its scripts.
+#[derive(Serialize, Deserialize)]
+pub struct SavedMission<'a> {
+    /// The fog of war of a game without scripts (otherwise they hold it).
+    fog: Cow<'a, Option<acr_sim::fog::Fog>>,
+    fog_tick: Option<u64>,
+    open_fog: bool,
+    ended: Option<bool>,
+    messages: Cow<'a, Messages>,
+    history: Cow<'a, [HistoryEntry]>,
+}
+
 impl MissionLink {
+    /// The link's state for a savegame, without its scripts.
+    pub fn save(&self) -> SavedMission<'_> {
+        SavedMission {
+            fog: Cow::Borrowed(&self.fog),
+            fog_tick: self.fog_tick,
+            open_fog: self.open_fog,
+            ended: self.ended,
+            messages: Cow::Borrowed(&self.messages),
+            history: Cow::Borrowed(&self.history),
+        }
+    }
+
+    pub fn scripts(&self) -> Option<&Scripts> {
+        self.scripts.as_ref()
+    }
+
+    /// Whether the scripts are loaded, if the game has any: it can run, or take a saved state.
+    pub fn started(&self) -> bool {
+        self.scripts.is_some() || self.off || self.acr.is_some()
+    }
+
+    /// Puts a saved state on the link of the same game just started. After an error it is as
+    /// before.
+    pub fn restore(&mut self, scripts: Option<SavedScripts<'_>>, saved: SavedMission<'_>) -> Result<(), String> {
+        match (&mut self.scripts, scripts) {
+            (Some(s), Some(saved)) => {
+                let files = &self.files;
+                s.restore(saved, |path| files.get(&acr_formats::normalize_path(path))?.as_deref())?;
+            }
+            (None, None) => {}
+            _ => return Err("the scripts differ".into()),
+        }
+        // The saved scripts have their computer players.
+        self.pending_ais.clear();
+        self.fog = saved.fog.into_owned();
+        self.fog_tick = saved.fog_tick;
+        self.open_fog = saved.open_fog;
+        self.ended = saved.ended;
+        self.ended_at = self.clock;
+        self.messages = saved.messages.into_owned();
+        self.history = saved.history.into_owned();
+        Ok(())
+    }
+
     pub fn new(setup: &GameSetup) -> Self {
         let (script, texts, lookup_map, difficulty) = match &setup.kind {
             GameKind::Mission(m) if !m.script.is_empty() => {

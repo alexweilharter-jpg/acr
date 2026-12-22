@@ -9,6 +9,7 @@
 use super::decode::{FArith, FConst, Fpu as Op, Insn, MemFmt, Operand};
 use super::{CF, Cpu, Exception, OF, PF, SF, Size, ZF};
 use crate::memory::Memory;
+use serde::{Deserialize, Serialize};
 
 /// Status word bits.
 const C0: u16 = 1 << 8;
@@ -21,7 +22,7 @@ const STACK_FAULT: u16 = 1 << 6;
 const TOP_SHIFT: u16 = 11;
 
 /// x87 register stack and control/status words.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fpu {
     /// Physical registers; `st(i)` is `regs[(top + i) & 7]`.
     pub regs: [f64; 8],

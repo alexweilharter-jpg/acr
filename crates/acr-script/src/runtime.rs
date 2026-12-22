@@ -15,12 +15,16 @@
 //! function: a KERNEL32 [`Shim`](crate::kernel32::Shim) (`stdcall`, callee pops) or the
 //! [`Host`] for the game API (`dmcr.exe`, `DipServer.dll`: `cdecl`, caller pops).
 
+use std::borrow::Cow;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
+use serde_bytes::Bytes;
+
 use crate::heap::Heap;
-use crate::kernel32::{Binding, Ctx, Layout, Process};
+use crate::kernel32::{Binding, Ctx, Layout, Process, SavedProcess};
 use crate::loader::{self, LoadedImage, THUNK_AREA, THUNK_BASE, THUNK_STRIDE};
-use crate::memory::{Fault, Memory};
+use crate::memory::{Fault, Memory, PAGE_SIZE};
 use crate::pe::{PeError, PeImage};
 use crate::seh;
 use crate::x86::block::{BlockCache, Lazy};
@@ -162,6 +166,17 @@ fn fetch(mem: &Memory, eip: u32) -> Result<Insn> {
     decode(&buf[..n], eip).map_err(Error::Decode)
 }
 
+/// A [`Machine`]'s changing state in a savegame ([`Machine::save`]).
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SavedMachine<'a> {
+    /// [`LoadedImage::hash`].
+    dll: u64,
+    cpu: Cow<'a, Cpu>,
+    pages: Vec<(u32, Cow<'a, Bytes>)>,
+    process: SavedProcess<'a>,
+    steps: u64,
+}
+
 /// One loaded DLL with its own address space and CPU.
 #[derive(Debug, Clone)]
 pub struct Machine {
@@ -200,6 +215,59 @@ impl Machine {
         cpu.regs[usize::from(reg::ESP)] = STACK_TOP - 16;
         let blocks = BlockCache::new(image.base, image.size);
         Ok(Self { cpu, mem, image, process, blocks, steps: 0, step_limit: DEFAULT_STEP_LIMIT, last_error_eip: None })
+    }
+
+    /// The machine's changing state for a savegame. The parts of the DLL it cannot write are
+    /// zeroed in it: they come from the file again.
+    pub fn save(&self) -> SavedMachine<'_> {
+        let page = |(at, bytes)| {
+            let mut bytes = Cow::Borrowed(Bytes::new(bytes));
+            for part in self.constant_in(at) {
+                bytes.to_mut()[part].fill(0);
+            }
+            (at, bytes)
+        };
+        SavedMachine {
+            dll: self.image.hash,
+            cpu: Cow::Borrowed(&self.cpu),
+            pages: self.mem.pages().map(page).collect(),
+            process: self.process.save(),
+            steps: self.steps,
+        }
+    }
+
+    /// The machine of a savegame. `data` is the DLL's file; fails if it is another one than
+    /// that of the save.
+    pub fn restore(data: &[u8], module_path: &str, saved: SavedMachine<'_>) -> Result<Self> {
+        let mut m = Self::new(data, module_path)?;
+        if m.image.hash != saved.dll {
+            return Err(Error::Host("the DLL is not that of the savegame".into()));
+        }
+        let fresh = std::mem::take(&mut m.mem);
+        for (at, bytes) in saved.pages {
+            if at % PAGE_SIZE != 0 || bytes.len() != PAGE_SIZE as usize {
+                return Err(Error::Host(format!("bad memory page {at:#010x} in the savegame")));
+            }
+            m.mem.map(at, PAGE_SIZE);
+            m.mem.write_bytes(at, &bytes)?;
+        }
+        for &(start, end) in &m.image.constant {
+            let mut bytes = vec![0; (end - start) as usize];
+            fresh.read_bytes(start, &mut bytes)?;
+            m.mem.write_bytes(start, &bytes)?;
+        }
+        m.process.restore(saved.process);
+        m.cpu = saved.cpu.into_owned();
+        m.steps = saved.steps;
+        Ok(m)
+    }
+
+    /// The parts of the page at `at` the guest cannot write, as ranges in the page.
+    fn constant_in(&self, at: u32) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+        self.image.constant.iter().filter_map(move |&(start, end)| {
+            let (start, end) = (start.max(at), end.min(at.saturating_add(PAGE_SIZE)));
+            (start < end).then(|| (start - at) as usize..(end - at) as usize)
+        })
     }
 
     /// Runs the entry point (`_DllMainCRTStartup`) with `DLL_PROCESS_ATTACH`; this

@@ -9,6 +9,7 @@
 
 use crate::World;
 use crate::catalog::MotionStyle;
+use serde::{Deserialize, Serialize};
 
 /// Radius of a shell fire (px, about 1.3 m at 30 px per metre).
 pub const RADIUS: i32 = 40;
@@ -27,7 +28,7 @@ pub const FLEE_SECONDS: u8 = 4;
 pub const OUT_CHANCE: i32 = 16384;
 
 /// One fire on the ground (world pixels). Its age is `tick - start`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GroundFire {
     pub x: i32,
     pub y: i32,
@@ -45,7 +46,7 @@ impl GroundFire {
 
 /// The burning shell fires, oldest first (`World::ground_fires`). Part of the state hash
 /// only while there are some.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GroundFires {
     pub list: Vec<GroundFire>,
 }

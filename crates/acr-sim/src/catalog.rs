@@ -1,12 +1,13 @@
 //! Object types: the parts of the `.MD` definitions the simulation uses, compiled into
 //! plain integers once so the per-tick code never looks at text.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use acr_formats::defs::{Animation, UnitDef};
 
 /// Index of an [`ObjectType`] in the [`Catalog`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TypeId(pub u16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -514,7 +515,7 @@ pub fn material_bit(name: &str) -> u8 {
 
 /// One attack index of an object type; index `i` is stance `i + 1` and animation
 /// `#ATTACKi` (`#ATTACK` for 0).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Attack {
     /// `ATTACK_RADIUS i min max` (world pixels); also sets `detect`.
     pub radius: (i32, i32),
@@ -772,7 +773,7 @@ pub struct ShotPoint {
 /// The per-player characteristics of a type that upgrades change (`AdvCharacter`, built
 /// from the `.MD` by `CreateAdvCharacter` 0x532b00). Combat, prices, production and
 /// construction read these through [`crate::World::adv`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Adv {
     /// Attack indices: `radius`, `detect`, `pause` and `damage` change (`AttR1/2`, `DetR1/2`,
     /// `AttPause`, `MaxDamage`).

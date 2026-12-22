@@ -9,6 +9,7 @@
 //! `SLOWRECHARGE` units, the frames of each `#ATTACK3` reload animation played.
 
 use acr_formats::defs::nres::weapon_flags::{FIRE, FIRE_SLOW, FORMATION, GARRISON, HIGH, RANDOM_KILL};
+use serde::{Deserialize, Serialize};
 
 use crate::body::Injury;
 use crate::catalog::Adv;
@@ -1723,7 +1724,7 @@ fn frighten(w: &mut World, victim: usize, sender: usize, att: u8) {
 
 /// Why a unit died, kept for the renderer only (`World::deaths`): the original draws every
 /// death alike, the 3D models die by cause.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum DeathCause {
     /// Killed by a script, a lost transport and the like.
     #[default]
@@ -1762,7 +1763,7 @@ impl DeathCause {
 }
 
 /// How a unit died: the cause and where the blow came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeathRecord {
     pub cause: DeathCause,
     /// The attacker's position at the blow (world pixels).
@@ -1791,7 +1792,7 @@ pub const HIT_KEEP: u64 = 750;
 pub const HIT_CAP: usize = 4096;
 
 /// A hit on a unit or building (`World::hits`), for the renderer only.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HitRecord {
     /// The tick of the hit.
     pub tick: u64,
@@ -1974,7 +1975,7 @@ fn record_hit(
 
 /// A round striking the ground (`World::impacts`), for the renderer only: a cannonball or
 /// grapeshot landing or bouncing, a shot that missed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImpactRecord {
     /// The tick of the impact.
     pub tick: u64,

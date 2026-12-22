@@ -96,8 +96,11 @@ impl Call<'_, '_> {
             return Err(Error::Host(format!("{}: null handle", self.raw.name)));
         }
         let mem = &self.raw.mem;
-        let read = || Ok((mem.read_u16(addr)?, mem.read_u16(addr + 2)?, mem.read_u32(addr + 4)?));
-        let (index, serial, magic) = read().unwrap_or_else(|_: acr_script::memory::Fault| (u16::MAX, 0, 0));
+        let word = |i: u32| mem.read_u16(addr.wrapping_add(2 * i)).ok();
+        let (index, serial, magic) = match (word(0), word(1), mem.read_u32(addr.wrapping_add(4)).ok()) {
+            (Some(index), Some(serial), Some(magic)) => (index, serial, magic),
+            _ => (u16::MAX, 0, 0),
+        };
         Ok(Handle { addr, index, serial, magic })
     }
 

@@ -33,6 +33,7 @@ pub mod api;
 pub mod diplomacy;
 pub mod events;
 pub mod guest;
+pub mod saved;
 pub mod state;
 pub mod texts;
 pub mod vm;
@@ -262,6 +263,7 @@ impl Scripts {
         if dip.failed.is_some() {
             return;
         }
+        acr_sim::prof_scope!("script.diplomacy");
         let mut api = Api {
             st: &mut self.state,
             world,
@@ -369,7 +371,11 @@ impl Scripts {
         if ai.vm.failed.is_some() {
             return;
         }
-        crate::aicity::enum_prop(&mut self.state, world, nation);
+        acr_sim::prof_scope!("script.ai");
+        {
+            acr_sim::prof_scope!("script.ai.enum_prop");
+            crate::aicity::enum_prop(&mut self.state, world, nation);
+        }
         // Refresh the objects the DLL holds pointers to, run, copy the AI's writes back.
         let mirrored: Vec<u16> =
             self.state.mirrors.get(&vm_id).map(|s| s.iter().copied().collect()).unwrap_or_default();
@@ -398,6 +404,7 @@ impl Scripts {
         for idx in mirrored {
             let _ = guest::read_back(&ai.vm.machine.mem, world, idx);
         }
+        acr_sim::prof_scope!("script.ai.execute");
         crate::aicity::execute(&mut self.state, world, nation);
     }
 
@@ -425,6 +432,7 @@ impl Scripts {
         if vm.failed.is_some() {
             return true;
         }
+        acr_sim::prof_scope!("script.mission");
         let snapshot = self.asks.then(|| Snapshot {
             vm: vm.clone(),
             state: Box::new(self.state.clone()),
@@ -483,6 +491,7 @@ impl Scripts {
 
     /// Runs the head process of every group that has one (`SGP_*`, after the script).
     fn run_group_orders(&mut self, world: &mut World, commands: &mut Vec<Command>) {
+        acr_sim::prof_scope!("script.group_orders");
         let mut api = Api {
             st: &mut self.state,
             world,
@@ -643,5 +652,52 @@ mod tests {
         // Not a second time.
         world.tick.0 += 1;
         assert!(scripts.tick(&mut world).is_empty());
+    }
+
+    /// Scripts saved in the middle of a game go on as if it had not been interrupted: the
+    /// guest's memory, the API's state and the files they wrote are back.
+    #[test]
+    fn saved_scripts_go_on() {
+        // `ProcessScenary`: ++counter at 0x80 of the code section, then `SetTrigg(5, counter)`.
+        let dll = TestDll { imports: vec![("dmcr.exe", vec!["SetTrigg"])] };
+        let counter = BASE + CODE_RVA + 0x80;
+        let mut code = vec![0xB8, 1, 0, 0, 0, 0xC2, 12, 0];
+        code.resize(0x10, 0x90);
+        code.extend([0xFF, 0x05]);
+        code.extend(counter.to_le_bytes());
+        code.extend([0xFF, 0x35]);
+        code.extend(counter.to_le_bytes());
+        code.extend([0x6A, 5]);
+        call_iat(&mut code, dll.iat("SetTrigg"));
+        code.extend([0x83, 0xC4, 8, 0xC3]);
+        code.resize(0x84, 0);
+        let mission = dll.build(&code, &[("ProcessScenary", 0x10)]);
+
+        let run = |world: &mut World, scripts: &mut Scripts, ticks| {
+            for _ in 0..ticks {
+                scripts.tick(world);
+                world.tick.0 += 1;
+            }
+            assert!(scripts.errors().is_empty(), "{:?}", scripts.errors());
+            scripts.state.triggers[5]
+        };
+        let (mut world, mut scripts) = start(&mission);
+        let early = run(&mut world, &mut scripts, 3 * SCRIPT_PERIOD);
+        scripts.state.create_file("DIP/TMP.CML");
+        let saved = rmp_serde::to_vec_named(&scripts.save().unwrap()).unwrap();
+
+        let (_, mut again) = start(&mission);
+        let load = |dll| again.clone().restore(rmp_serde::from_slice(&saved).unwrap(), |_| dll);
+        assert!(load(None).is_err());
+        assert!(load(Some(&mission[..mission.len() - 1])).is_err(), "another DLL");
+        again.restore(rmp_serde::from_slice(&saved).unwrap(), |_| Some(&mission)).unwrap();
+        assert_eq!(again.state.triggers[5], early);
+        assert!(again.script_file("dip\\tmp.cml").is_some());
+        assert_eq!(rmp_serde::to_vec_named(&again.save().unwrap()).unwrap(), saved);
+        let mut world2 = world.clone();
+        let late = run(&mut world, &mut scripts, 5 * SCRIPT_PERIOD);
+        assert_ne!(late, early);
+        assert_eq!(run(&mut world2, &mut again, 5 * SCRIPT_PERIOD), late);
+        assert_eq!(again.instructions(), scripts.instructions());
     }
 }

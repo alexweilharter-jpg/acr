@@ -3,9 +3,10 @@
 //! when an object is created, `Delete3DBars` (0x443a25) when it dies; `Bar3DHeight`
 //! (0x443b06) and `Bar3DOwner` (0x443d37) look them up. See `docs/simulation.md`.
 
+use serde::{Deserialize, Serialize};
 /// One box: a rectangle turned by 45° (`U = x − y`, `V = x + y`) with a height above the
 /// ground.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Bar {
     pub u: (i32, i32),
     pub v: (i32, i32),
@@ -15,7 +16,7 @@ pub struct Bar {
 }
 
 /// The box map.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Bars {
     /// Cells per row.
     pub side: i32,

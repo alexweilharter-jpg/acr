@@ -19,6 +19,7 @@
 //! a felled tree stays a wood source (its trunk lies there), so paths and gathering do not
 //! change; small stones never block either, and big rocks stay where they are.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use acr_formats::m3d::SpriteGroup;
@@ -42,7 +43,7 @@ pub const STONE_PUSH: i32 = 40;
 pub const STONE_LOSS: u8 = 20;
 
 /// What a ball did to a map object ([`World::objects`] index in [`World::struck`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Struck {
     /// The tree is down: it fell towards `dir` (0 = east, 64 = south) at `tick`. Its stump
     /// and trunk stay (still a wood source).

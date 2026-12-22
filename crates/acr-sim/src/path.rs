@@ -12,6 +12,7 @@
 use crate::map::LockMap;
 use crate::rng::SyncRandom;
 use crate::trig::norma;
+use serde::{Deserialize, Serialize};
 
 /// Steps per wall follower before the search gives up (0x534b4a).
 const MAX_TRACE: usize = 0xff8;
@@ -36,7 +37,7 @@ fn dir_of(dx: i32, dy: i32) -> usize {
 }
 
 /// Path state of a unit (OneObject `PathX/PathY`, `NIPoints`, `PathDest`, `PathDelay`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct PathState {
     /// Waypoints, reversed: the last element is the next waypoint.
     pub points: Vec<(i32, i32)>,

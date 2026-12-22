@@ -6,6 +6,7 @@
 //! from the terrain slope, the `LOC1` overrides and the `SEA2` water depth (see
 //! `docs/simulation.md`). The coarse level are the `TOP1`/`TOPW` areas on 64 px cells.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use acr_formats::defs::SpriteResources;
@@ -81,7 +82,7 @@ impl Heights {
 }
 
 /// One passability layer: a bit per 16 px cell, set = blocked.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LockMap {
     pub width: i32,
     pub height: i32,

@@ -18,12 +18,13 @@
 
 use crate::ORIGINAL_TICKS_PER_SECOND;
 use crate::world::World;
+use serde::{Deserialize, Serialize};
 
 /// Ticks between two updates of the minutes (0x4a7562: 30000 ms).
 pub const SYNC_TICKS: u64 = 30 * ORIGINAL_TICKS_PER_SECOND as u64;
 
 /// The peace-time state of a game.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Peace {
     /// Seconds left (0x66795c); 0 when there is no peace (any more).
     pub left: i32,

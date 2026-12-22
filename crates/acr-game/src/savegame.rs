@@ -1,18 +1,20 @@
 //! Savegames (#78).
 //!
-//! A savegame is not a memory dump: [`World::step`] is deterministic and the commands are
+//! A savegame can always be replayed: [`World::step`] is deterministic and the commands are
 //! its only input, so a save holds how the game was started ([`GameSetup`]), the player's
 //! commands per tick, the mission dialogs the player closed and the requests the diplomacy
 //! panel sent to DipServer (with their tick), the tick it was saved at and the world's state
 //! hash there. Loading starts the same game and
 //! fast-forwards to the saved tick ([`FastForward`]), feeding the recorded inputs back in;
-//! the mission scripts regenerate their own orders on the way.
+//! the mission scripts regenerate their own orders on the way. Next to these inputs the save
+//! holds the state itself ([`crate::saved_state`]), so that it loads without the replay, also in
+//! a build that simulates differently.
 //!
 //! Binary format (little-endian, integers as LEB128 varints like the replays, signed ones
 //! zigzag-encoded, byte strings as length + bytes):
 //!
 //! ```text
-//! "ACRS" | version (5; older saves are refused, #473) | name | unix time | local time: year month day hour minute second
+//! "ACRS" | version (7; older than 5 saves are refused, #473) | name | unix time | local time: year month day hour minute second
 //! setup: kind (0 mission: id name map script texts difficulty campaign? [index mission]
 //!              1 random map: seed landscape ground resources minerals size climate)
 //!        players: count, per player: name nation colour team control (0 human, 1 + difficulty)
@@ -23,7 +25,9 @@
 //! diplomacy (version 2): count, per input: tick delta | 0 request bytes, or 1 building index
 //! camera x | camera y (world pixels) | selection: count + ids | groups: count, per group: ids
 //! rules (version 3): bits of the optional rules of the setup (bit 0 hit locations, #225; bit 1
-//! body spacing; bit 2 mortars, #301; bit 3 corpse piles, #222)
+//! body spacing; bit 2 mortars, #301; bit 3 corpse piles, #222; bit 4 group move; bit 5 cannon
+//! fire; bit 6 ball terrain; bit 7 formation attack; bit 8 dart fire; bit 9 animals give up;
+//! bit 11 aimed fire)
 //! editor (version 4, #427): the blank field's editor flag | rough | patches: count, per patch
 //!              x y radius texture (all zero for other games)
 //!              inputs: count, per input: tick delta | tag, then
@@ -37,6 +41,7 @@
 //!                number; 4 water, 5 land)
 //! random map options (version 6): start units | no fog | peace time (zero for other games;
 //!              saves of version 5 had big army and 20 minutes)
+//! state (version 7): 0, or 1 and the game's state at the tick as bytes ([`crate::saved_state`])
 //! ```
 //!
 //! The editor's inputs ([`EditorInput`]) change the world between two ticks like a
@@ -61,7 +66,7 @@ use crate::ui::setup::{BlankSetup, Control, Difficulty, Ground, MapSize, Mission
 use crate::ui::{GameKind, GameSetup};
 
 const MAGIC: &[u8; 4] = b"ACRS";
-const VERSION: u64 = 6;
+const VERSION: u64 = 7;
 /// Older saves hold object type numbers of the catalog before it followed `NATIONS.LST`
 /// (#473); they would replay with the wrong types, so they are refused.
 const OLDEST_VERSION: u64 = 5;
@@ -149,6 +154,8 @@ pub struct SaveGame {
     pub selected: Vec<EntityId>,
     /// Control groups 0..9.
     pub groups: Vec<Vec<EntityId>>,
+    /// The game's state ([`crate::saved_state`]); without one the game is replayed.
+    pub state: Option<Vec<u8>>,
 }
 
 /// What the load dialog shows of a savegame.
@@ -266,6 +273,10 @@ impl SaveGame {
         w.u(start as u64);
         w.u(u64::from(fog));
         w.u(peace as u64);
+        w.u(u64::from(self.state.is_some()));
+        if let Some(state) = &self.state {
+            w.bytes(state);
+        }
         w.0
     }
 
@@ -343,11 +354,12 @@ impl SaveGame {
                 (m.start_units, m.no_fog, m.peace) = (start, fog, peace);
             }
         }
+        let state = if version >= 7 && r.u()? != 0 { Some(r.bytes()?) } else { None };
         if r.pos != data.len() {
             return Err(err("trailing bytes"));
         }
         let log = Log { commands: replay.entries, dialogs, diplomacy, editor };
-        Ok(Self { name, time, setup, tick, hash, log, camera, selected, groups })
+        Ok(Self { name, time, setup, tick, hash, log, camera, selected, groups, state })
     }
 }
 
@@ -393,6 +405,18 @@ pub struct FastForward {
 impl FastForward {
     pub fn new(target: u64) -> Self {
         Self { target, next_command: 0, next_dialog: 0, next_dip: 0, next_edit: 0, mismatch: false }
+    }
+
+    /// Everything in `log` has happened: the world is at the saved tick already.
+    pub fn arrived(target: u64, log: &Log) -> Self {
+        Self {
+            target,
+            next_command: log.commands.len(),
+            next_dialog: log.dialogs.len(),
+            next_dip: log.diplomacy.len(),
+            next_edit: log.editor.len(),
+            mismatch: false,
+        }
     }
 
     /// Steps the world while `more()` allows (checked before every tick).
@@ -918,7 +942,7 @@ impl<'a> Reader<'a> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use acr_formats::defs::{OrderGroups, OrderList, UnitDef};
@@ -932,7 +956,8 @@ mod tests {
     const MUSKETEER: &str = "NAME Mus\r\nUSERLC 0 G SHADOW 0 0\r\n#STAND 9 1 0 0\r\n@MOTION_L 9 0 0 9\r\n\
         @MOTION_R 9 0 10 19\r\nLIFE 100\r\nGEOMETRY 1 10 40\r\n[END]\r\n";
 
-    fn world() -> (World, TypeId) {
+    /// An open map without units, and a type for them.
+    pub(crate) fn world() -> (World, TypeId) {
         let mut c = Catalog::new();
         let mus = c.add(ObjectType::from_def("Mus(EN)", &UnitDef::parse(MUSKETEER.as_bytes())));
         let f = Formations::new(&OrderList::parse(b"#END\r\n#EXIT\r\n"), &OrderGroups::parse(b"0\r\n"));
@@ -1077,6 +1102,7 @@ mod tests {
                 camera: [-12, 3400],
                 selected: vec![ids[0], ids[2]],
                 groups: vec![vec![], vec![ids[4]]],
+                state: Some(vec![1, 2, 3]),
             };
             let bytes = save.encode();
             let info = SaveInfo::peek(&bytes).unwrap();
@@ -1149,6 +1175,7 @@ mod tests {
             camera: [0, 0],
             selected: Vec::new(),
             groups: Vec::new(),
+            state: None,
         };
         assert_eq!(SaveGame::decode(&save.encode()).unwrap(), save);
     }
@@ -1214,6 +1241,7 @@ mod tests {
             camera: [0, 0],
             selected: Vec::new(),
             groups: Vec::new(),
+            state: None,
         };
         let bytes = save.encode();
         assert_eq!(SaveGame::decode(&bytes).unwrap(), save);
@@ -1223,15 +1251,15 @@ mod tests {
             ..save.clone()
         };
         let mut bad = fight.encode();
-        // The last editor byte comes before the three random map options.
-        let n = bad.len() - 4;
+        // The last editor byte comes before the three random map options and the state's flag.
+        let n = bad.len() - 5;
         bad[n] = 4;
         assert!(SaveGame::decode(&bad).is_err());
         // A damaged input tag is refused.
         let one =
             SaveGame { log: Log { editor: vec![(0, EditorInput::ReloadGuns)], ..Log::default() }, ..save.clone() };
         let mut bad = one.encode();
-        let n = bad.len() - 4;
+        let n = bad.len() - 5;
         bad[n] = 99;
         assert!(SaveGame::decode(&bad).is_err());
     }
@@ -1279,9 +1307,14 @@ mod tests {
             camera: [0, 0],
             selected: Vec::new(),
             groups: Vec::new(),
+            state: None,
         };
         let mut bytes = save.encode();
-        assert_eq!(bytes[4], 6);
+        assert_eq!(bytes[4], 7);
+        assert_eq!(SaveGame::decode(&bytes).unwrap(), save);
+        // Version 6 ended before the state.
+        assert_eq!(bytes.pop(), Some(0));
+        bytes[4] = 6;
         assert_eq!(SaveGame::decode(&bytes).unwrap(), save);
         bytes[4] = 4;
         assert!(SaveGame::decode(&bytes).is_err());
@@ -1300,6 +1333,7 @@ mod tests {
             camera: [0, 0],
             selected: vec![],
             groups: vec![],
+            state: None,
         };
         save.setup.rules.hit_locations = true;
         save.setup.rules.corpse_piles = true;
@@ -1329,6 +1363,7 @@ mod tests {
             camera: [0, 0],
             selected: vec![],
             groups: vec![],
+            state: None,
         };
         save.setup.kind = GameKind::Blank(BlankSetup {
             size: MapSize::Large,
@@ -1355,6 +1390,7 @@ mod tests {
             camera: [0, 0],
             selected: vec![],
             groups: vec![],
+            state: None,
         };
         let bytes = save.encode();
         assert!(SaveGame::decode(&bytes[..bytes.len() - 1]).is_err());

@@ -55,6 +55,7 @@ pub mod prof;
 pub mod projectile;
 pub mod replay;
 pub mod rng;
+pub mod saved;
 pub mod ship;
 pub mod shrapnel;
 pub mod spacing;

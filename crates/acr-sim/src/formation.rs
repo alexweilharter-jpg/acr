@@ -6,6 +6,7 @@
 //! (0x41c63e); see `docs/simulation.md`. A shape cell is 32 px in both directions; text
 //! lines further down stand further in front, text columns go to the formation's right.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use acr_formats::defs::{NationDef, OrderGroups, OrderList, OrderShape};
@@ -283,7 +284,7 @@ impl Formations {
 }
 
 /// A brigade order (`BOrder`, stack at Brigade+0x43); the last one runs.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BOrder {
     /// `KeepPositions` (0x41c0a9): members return to their slots and face the brigade's way.
     Keep,
@@ -302,7 +303,7 @@ impl BOrder {
 }
 
 /// The state of a formation melee: the enemies found near the brigade.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Bitva {
     /// Pathfinding area of the first member (+0x10), 0xFFFF = none.
     pub zone: u16,
@@ -315,7 +316,7 @@ pub struct Bitva {
 }
 
 /// A formation in the world (`Brigade`, 0x4F bytes).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Brigade {
     pub owner: u8,
     pub alive: bool,

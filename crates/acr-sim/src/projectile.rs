@@ -11,6 +11,7 @@ use crate::fixed::Pos;
 use crate::trig::norma;
 use crate::weapon::{Propagation, media};
 use crate::world::{EntityId, World};
+use serde::{Deserialize, Serialize};
 
 /// The engine's degrees-to-radians factor of `ANGLE` weapons (0x645540, not quite π/180).
 pub const DEG_TO_RAD: f64 = 0.017_452_777_777_777_78;
@@ -19,7 +20,7 @@ pub const DEG_TO_RAD: f64 = 0.017_452_777_777_777_78;
 pub const SLOTS: usize = 0x2000;
 
 /// One object in flight (`AnmObject`, 0x44 bytes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Projectile {
     pub weapon: u16,
     /// Position and velocity (+0x04.., +0x10..), px << 14.
@@ -50,7 +51,7 @@ pub struct Projectile {
 
 /// A projectile's fire mode, see [`Projectile::shot`]: the mode (0 none) and, for direct
 /// fire at a building, the building it strikes when it flies into it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Shot {
     pub mode: u8,
     pub target: Option<EntityId>,
@@ -77,7 +78,7 @@ pub const BOUNCE_LOSS: i32 = 10;
 /// [`crate::Rules::hit_locations`] on: each is hit once, each costs the ball
 /// [`PLOUGH_LOSS`] % of its damage, and after [`PLOUGH_BODIES`] the ball is spent. Not in
 /// the original game, where a low ball hurts everything near it every tick at full damage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Plough {
     /// Unit indices hit so far (the first `n`).
     pub victims: [u32; PLOUGH_BODIES as usize],
@@ -141,7 +142,7 @@ impl Plough {
 /// A weapon sound (`[SOUND]`) started where an object was created (0x5583a2): `x` in
 /// pixels and `y` the screen row `y / 2 − z`. Only for the sound output; never read back
 /// by the simulation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WeaponSound {
     pub weapon: u16,
     pub x: i32,
@@ -150,7 +151,7 @@ pub struct WeaponSound {
 
 /// A corpse thrown by a `DETONATOR` blast (an entry of 0x28b4730): position and velocity in
 /// 1/256 px; the height is above the ground of the map, not of the corpse's spot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Thrown {
     pub unit: EntityId,
     pub pos: (i32, i32, i32),
@@ -213,7 +214,7 @@ pub fn fly_corpses(w: &mut World) {
 }
 
 /// The projectile pool and the engine globals it uses.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Projectiles {
     /// Slots (empty until the first object).
     pub slots: Vec<Option<Projectile>>,

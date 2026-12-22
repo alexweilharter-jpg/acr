@@ -8,6 +8,7 @@
 //! them), and the engine's x87 runs at double precision, so the values match the original
 //! except where its 80-bit intermediates round differently.
 
+use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
 use crate::catalog::resource_index;
@@ -65,7 +66,7 @@ impl MarketDef {
 }
 
 /// The current rates (`Buy`, `Sell`), shared by all players.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Market {
     pub buy: [f64; SLOTS],
     pub sell: [f64; SLOTS],

@@ -15,6 +15,7 @@ use crate::World;
 use crate::body::{FractureKind, Outcome};
 use crate::combat::{DeathCause, HIT_CAP, HIT_KEEP};
 use crate::trig;
+use serde::{Deserialize, Serialize};
 
 /// Fragments a shell throws: at least, at most.
 pub const COUNT: (i32, i32) = (14, 26);
@@ -28,7 +29,7 @@ pub const BODY: i32 = 8;
 const SAME_BURST: i32 = 40;
 
 /// One fragment's flight, for the renderer: from the burst to where it struck or fell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fragment {
     pub tick: u64,
     /// The burst (world pixels).
@@ -71,7 +72,7 @@ pub fn damage(mass: u8, energy: u8) -> i32 {
 
 /// What throws the fragments: a shell's casing, the earth and stones a cannonball throws up
 /// where it grazes the ground, or the bones of a man a ball tore apart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Kind {
     #[default]
     Casing,

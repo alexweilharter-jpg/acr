@@ -12,6 +12,7 @@ use web_time::{Duration, Instant};
 use super::editor::{self, Editor};
 use super::{EditorInput, InGame};
 use crate::mission::MissionLink;
+use crate::saved_state;
 use crate::savegame::{DipInput, FastForward, Log, Progress, SaveGame, SaveTime, Script};
 
 /// Fast-forward time per frame: the window stays responsive while a long game loads.
@@ -30,6 +31,8 @@ pub(super) struct SaveState {
 struct Resume {
     save: Box<SaveGame>,
     ff: FastForward,
+    /// The state came from the savegame, not from the replay.
+    restored: bool,
     started: Option<Instant>,
 }
 
@@ -104,7 +107,7 @@ impl InGame {
     pub fn from_save(save: Box<SaveGame>) -> Self {
         let mut game = Self::new(Box::new(save.setup.clone()));
         let ff = FastForward::new(save.tick);
-        game.save.resume = Some(Resume { save, ff, started: None });
+        game.save.resume = Some(Resume { save, ff, restored: false, started: None });
         game
     }
 
@@ -124,7 +127,16 @@ impl InGame {
             camera: [self.camera.x.round() as i32, self.camera.y.round() as i32],
             selected: self.selected.clone(),
             groups: self.interface.groups.clone(),
+            state: self.state(world),
         })
+    }
+
+    /// The game's state for a savegame. The editor's games are replayed: the editor and the
+    /// map it changed are not in the state. Neither is it saved in the browser, whose few
+    /// megabytes of storage it would soon fill.
+    fn state(&self, world: &World) -> Option<Vec<u8>> {
+        let replayed = matches!(self.setup.kind, crate::ui::GameKind::Blank(_)) || cfg!(target_arch = "wasm32");
+        if replayed { None } else { saved_state::encode(world, &self.mission, &self.stats) }
     }
 
     /// The game for the autosave on suspend: like [`InGame::snapshot`], but not for a
@@ -158,6 +170,20 @@ impl InGame {
         let Some(r) = &mut self.save.resume else { return false };
         let Some(world) = &mut self.world else { return true };
         let started = *r.started.get_or_insert_with(Instant::now);
+        if r.save.state.is_some() {
+            if !self.mission.started() {
+                return true;
+            }
+            let state = r.save.state.take().expect("checked");
+            match saved_state::restore(&state, world, &mut self.mission) {
+                Ok(stats) => {
+                    self.stats = stats;
+                    r.ff = FastForward::arrived(r.save.tick, &r.save.log);
+                    r.restored = true;
+                }
+                Err(e) => log::warn!("savegame: replaying the game, as its state does not fit: {e}"),
+            }
+        }
         let deadline = Instant::now() + BUDGET;
         let more = || Instant::now() < deadline;
         let progress = match (&mut self.editor, &mut self.map) {
@@ -174,15 +200,19 @@ impl InGame {
         let r = self.save.resume.take().expect("resuming");
         let save = r.save;
         let (tick, hash) = (world.tick.0, world.state_hash());
-        log::info!("savegame: replayed {tick} ticks in {:.1} s", started.elapsed().as_secs_f32());
+        let how = if r.restored { "restored" } else { "replayed" };
+        log::info!("savegame: {how} {tick} ticks in {:.1} s", started.elapsed().as_secs_f32());
         if tick != save.tick || hash != save.hash || r.ff.mismatch {
             log::warn!(
                 "savegame: the game differs from the saved one (tick {tick}/{}, hash {hash:016x}/{:016x})",
                 save.tick,
                 save.hash
             );
-            self.save.warning =
-                Some((b"Der geladene Spielstand weicht vom gespeicherten ab.".to_vec(), WARNING_SECONDS));
+            // A restored state is the saved one even if this build counts the hash differently.
+            if !r.restored {
+                self.save.warning =
+                    Some((b"Der geladene Spielstand weicht vom gespeicherten ab.".to_vec(), WARNING_SECONDS));
+            }
         }
         let alive = |ids: &[acr_sim::world::EntityId]| -> Vec<_> {
             ids.iter().copied().filter(|&id| world.unit(id).is_some_and(|u| u.alive)).collect()
@@ -224,6 +254,7 @@ mod tests {
     use acr_sim::assets::SimAssets;
 
     use super::*;
+    use crate::ingame::panels::Stats;
     use crate::ui::{Difficulty, GameKind, GameSetup, MissionSetup};
 
     /// Answers the link's file requests from the game folder until it asks for no more.
@@ -234,9 +265,20 @@ mod tests {
         }
     }
 
-    /// World and mission link of a mission, scripts loaded, as the game starts them.
+    /// The map of a mission or random map.
+    fn map(vfs: &mut Vfs, setup: &GameSetup) -> M3dMap {
+        match &setup.kind {
+            GameKind::Mission(m) => M3dMap::parse(&vfs.read(&m.map).unwrap()).unwrap(),
+            GameKind::RandomMap(m) => {
+                let settings = crate::random_map::settings(m, setup);
+                acr_mapgen::generate(&settings, &mut |p: &str| vfs.read(p).ok()).unwrap().map
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    /// World and mission link of a game, scripts loaded, as the game starts them.
     fn start(vfs: &mut Vfs, setup: &GameSetup) -> (World, MissionLink) {
-        let GameKind::Mission(m) = &setup.kind else { unreachable!() };
         let paths: Vec<String> = vfs.list().map(|(p, _)| p.to_owned()).collect();
         let mut assets = SimAssets::default();
         let mut queue = assets.start(&paths);
@@ -248,9 +290,13 @@ mod tests {
         if setup.rules.mortars {
             acr_sim::mortar::append_types(&mut data.catalog);
         }
-        let map = M3dMap::parse(&vfs.read(&m.map).unwrap()).unwrap();
+        let mut map = map(vfs, setup);
         let (mut world, _) = World::from_map(&map, &data.shapes, Arc::new(data.catalog), Arc::new(data.formations));
         world.rules = setup.rules;
+        if matches!(setup.kind, GameKind::RandomMap(_)) {
+            world.battle_ai = 0b110;
+            (map.land_areas, map.water_areas) = Arc::make_mut(&mut world.map).add_missing_areas();
+        }
         let mut link = MissionLink::new(setup);
         let first = link.start(&paths);
         feed(vfs, &mut link, first);
@@ -261,19 +307,12 @@ mod tests {
         (world, link)
     }
 
-    /// Plays the first Columbus mission for a while with orders and dialog answers, saves,
-    /// loads the save into a fresh game and compares the state. Needs `ACR_GAME_DIR`;
-    /// `ACR_SAVE_TICKS` sets the length (1500 ticks by default).
-    #[test]
-    #[ignore = "needs the original game files (ACR_GAME_DIR)"]
-    fn mission_save_loads_to_the_same_state() {
-        let dir = std::env::var_os("ACR_GAME_DIR").expect("ACR_GAME_DIR");
-        let mut vfs = Vfs::open_game_dir(std::path::Path::new(&dir)).unwrap();
-        let setup = GameSetup {
+    fn mission(map: &str) -> GameSetup {
+        GameSetup {
             kind: GameKind::Mission(MissionSetup {
                 id: String::new(),
                 name: Vec::new(),
-                map: "Missions\\COLUMB\\Columb1\\columb1.m3d".into(),
+                map: map.into(),
                 script: String::new(),
                 texts: String::new(),
                 difficulty: Difficulty::Normal,
@@ -282,7 +321,18 @@ mod tests {
             players: Vec::new(),
             local_player: 0,
             rules: Default::default(),
-        };
+        }
+    }
+
+    /// Plays the first Columbus mission for a while with orders and dialog answers, saves,
+    /// loads the save into a fresh game and compares the state. Needs `ACR_GAME_DIR`;
+    /// `ACR_SAVE_TICKS` sets the length (1500 ticks by default).
+    #[test]
+    #[ignore = "needs the original game files (ACR_GAME_DIR)"]
+    fn mission_save_loads_to_the_same_state() {
+        let dir = std::env::var_os("ACR_GAME_DIR").expect("ACR_GAME_DIR");
+        let mut vfs = Vfs::open_game_dir(std::path::Path::new(&dir)).unwrap();
+        let setup = mission("Missions\\COLUMB\\Columb1\\columb1.m3d");
         let (mut world, mut link) = start(&mut vfs, &setup);
         let mut log = Log::default();
         let mut dialogs = 0;
@@ -325,6 +375,7 @@ mod tests {
             camera: [0, 0],
             selected: Vec::new(),
             groups: Vec::new(),
+            state: None,
         };
         let save = SaveGame::decode(&save.encode()).unwrap();
         let (mut again, mut link) = start(&mut vfs, &save.setup);
@@ -336,5 +387,93 @@ mod tests {
         assert!(!ff.mismatch);
         assert_eq!(again.tick.0, save.tick);
         assert_eq!(again.state_hash(), save.hash);
+    }
+
+    /// One tick without orders of the player; mission windows are answered with 1.
+    fn tick(world: &mut World, link: &mut MissionLink) {
+        let orders = loop {
+            match link.before_step(world) {
+                Some(orders) => break orders,
+                None => {
+                    assert!(link.window_open(), "the game stands still at tick {}", world.tick.0);
+                    link.answer_window(1);
+                }
+            }
+        };
+        world.step(&orders);
+    }
+
+    /// Two computer players on a random map, normal resources.
+    fn random_map() -> GameSetup {
+        let player = |color, nation, control| crate::ui::setup::PlayerSetup {
+            name: Vec::new(),
+            nation,
+            color,
+            team: color,
+            control,
+        };
+        let computer = |d| crate::ui::setup::Control::Computer(d);
+        GameSetup {
+            kind: GameKind::RandomMap(crate::ui::setup::RandomMapSetup {
+                seed: 0x3281,
+                start_units: 0,
+                ..Default::default()
+            }),
+            players: vec![
+                player(0, 0, crate::ui::setup::Control::Human),
+                player(1, 1, computer(Difficulty::Normal)),
+                player(2, 2, computer(Difficulty::Impossible)),
+            ],
+            local_player: 0,
+            rules: Default::default(),
+        }
+    }
+
+    /// A game restored from its state goes on exactly like the one that was saved: world and
+    /// scripts are compared after every tick. Needs `ACR_GAME_DIR`; `ACR_SAVE_MAPS`: missions
+    /// to play instead of a random map (separated by `;`), `ACR_SAVE_TICKS`: when to save, and
+    /// for how long to compare.
+    #[test]
+    #[ignore = "needs the original game files (ACR_GAME_DIR)"]
+    fn a_restored_state_goes_on_like_the_saved_game() {
+        let dir = std::env::var_os("ACR_GAME_DIR").expect("ACR_GAME_DIR");
+        let mut vfs = Vfs::open_game_dir(std::path::Path::new(&dir)).unwrap();
+        let ticks: u64 = std::env::var("ACR_SAVE_TICKS").ok().and_then(|t| t.parse().ok()).unwrap_or(1000);
+        let setups = match std::env::var("ACR_SAVE_MAPS") {
+            Ok(maps) => maps.split(';').map(mission).collect(),
+            Err(_) => vec![random_map()],
+        };
+        for setup in setups {
+            let name = if let GameKind::Mission(m) = &setup.kind { m.map.clone() } else { "random map".into() };
+            let (mut world, mut link) = start(&mut vfs, &setup);
+            while world.tick.0 < ticks || link.window_open() || link.scripts().is_some_and(|s| s.save().is_none()) {
+                tick(&mut world, &mut link);
+            }
+            let mut stats = Stats::default();
+            stats.update(&world, |_| 1);
+            let t = Instant::now();
+            let state = saved_state::encode(&world, &link, &stats).expect("a state");
+            let encoded = t.elapsed();
+            let (mut again, mut link2) = start(&mut vfs, &setup);
+            let t = Instant::now();
+            let stats2 = saved_state::restore(&state, &mut again, &mut link2).unwrap();
+            eprintln!(
+                "{name}: tick {}, {} units, {} KB, encoded in {encoded:?}, restored in {:?}",
+                world.tick.0,
+                world.units.len(),
+                state.len() / 1024,
+                t.elapsed()
+            );
+            assert!(saved_state::encode(&again, &link2, &stats2).unwrap() == state, "{name}: saved again");
+            for _ in 0..ticks {
+                let at = world.tick.0;
+                let same = |w: &World, l: &MissionLink| {
+                    (w.tick.0, w.state_hash(), l.scripts().map(acr_mission::Scripts::instructions), l.ended)
+                };
+                assert_eq!(same(&world, &link), same(&again, &link2), "{name}: tick {at}");
+                tick(&mut world, &mut link);
+                tick(&mut again, &mut link2);
+            }
+        }
     }
 }

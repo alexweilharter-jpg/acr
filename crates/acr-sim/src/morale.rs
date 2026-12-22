@@ -7,6 +7,7 @@
 //! moves with `UnlimitedMotion` and takes no orders. Every unit keeps a courage counter
 //! (OB+0x53) that kills nearby raise or lower and that drifts back to 0 every 256 ticks.
 
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 use crate::fixed::Pos;
@@ -112,7 +113,7 @@ impl MoraleDef {
 const CACHE: usize = 4096;
 
 /// The dynamic morale state of a match.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MoraleState {
     /// Command centres per nation (at most 16, 1/16 px), rebuilt every 256 ticks (0x601330).
     pub centers: [Vec<(i32, i32)>; 8],

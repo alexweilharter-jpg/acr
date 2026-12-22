@@ -7,6 +7,7 @@
 //! (fingertips or toes, 255). An unhurt [`Body`] hashes to nothing, so games without the
 //! rule keep their hashes.
 
+use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
 
 use crate::World;
@@ -22,7 +23,7 @@ pub const ANKLE: u8 = 215;
 pub const WHOLE: u8 = 255;
 
 /// The four limbs, in the order of [`Body::limbs`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum LimbId {
     ArmL = 0,
     ArmR = 1,
@@ -37,7 +38,7 @@ impl LimbId {
 }
 
 /// A broken or dislocated limb.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FractureKind {
     Closed,
     /// The bone is through the skin: bleeds ([`BLEED_OPEN_FRACTURE`]).
@@ -46,7 +47,7 @@ pub enum FractureKind {
     Dislocated,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Fracture {
     pub level: u8,
     pub kind: FractureKind,
@@ -55,7 +56,7 @@ pub struct Fracture {
 }
 
 /// One limb: how much is left of it, a break and flesh wounds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Limb {
     /// [`WHOLE`], or the limb ends at this level.
     pub lost: u8,
@@ -78,7 +79,7 @@ impl Limb {
 }
 
 /// How a body was torn apart at death ([`crate::combat::DeathRecord::torn`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Torn {
     /// Split through the trunk at this level (0 shoulders .. 255 hips).
     InTwo {
@@ -90,7 +91,7 @@ pub enum Torn {
 }
 
 /// The state of a body (field `Unit::body`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Body {
     /// [`LimbId`] order: left arm, right arm, left leg, right leg.
     pub limbs: [Limb; 4],
@@ -357,7 +358,7 @@ impl Body {
 }
 
 /// What struck, for the outcome table ([`limb_outcome`] and the trunk and head rows).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Cause {
     /// Musket ball (and arrows, and anything unknown).
     Musket,
@@ -400,7 +401,7 @@ impl Cause {
 }
 
 /// An animal attacker, by its type's `.MD` name (`AnmMed`, `AnmCroSm`, ...): how it mauls.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Beast {
     /// `AnmMed*`: claws mostly, bites.
     Bear,
@@ -533,7 +534,7 @@ pub fn maul(w: &mut World, sender: usize, victim: usize) -> Option<(Cause, u8, H
 }
 
 /// Where a hit landed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Part {
     Limb(LimbId),
     Head,
@@ -543,7 +544,7 @@ pub enum Part {
 }
 
 /// What a hit did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Outcome {
     Wound,
     /// A deep cut: two flesh wounds.
@@ -575,7 +576,7 @@ impl Outcome {
 
 /// One hit on a body (`HitRecord::injury`): where, at which level, what it did and the
 /// energy of the blow (0..=100).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Injury {
     pub part: Part,
     pub level: u8,

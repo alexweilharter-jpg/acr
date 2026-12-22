@@ -3,11 +3,12 @@
 //! Positions are `i32` in 1/16 world pixel (the unit of `UNI3` coordinates and of the
 //! engine's object positions); directions are a byte, 256 steps per full turn.
 
+use serde::{Deserialize, Serialize};
 /// Sub-pixel steps per world pixel.
 pub const SUBPIXEL: i32 = 16;
 
 /// A point in 1/16 world pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
 pub struct Pos {
     pub x: i32,
     pub y: i32,

@@ -9,6 +9,7 @@
 
 use acr_formats::m3d::SpriteGroup;
 use acr_formats::sprite_list::SpriteList;
+use serde::{Deserialize, Serialize};
 
 use crate::catalog::{TypeId, resource_index};
 use crate::fixed::Pos;
@@ -85,7 +86,7 @@ impl SpriteKinds {
 }
 
 /// A field or carcass on the map (a sprite of the `COMPLEX` or `MEAT` group).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ResSprite {
     pub group: SpriteGroup,
     /// Current type (`SGIndex`).
@@ -124,7 +125,7 @@ impl World {
 /// scans every field and carcass for every candidate spot). Sprites never move and stay in
 /// the list once removed, so the index only grows; it covers the first `len` sprites and
 /// [`SpriteCells::any_near`] scans any added past [`World::add_sprite`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpriteCells {
     cells: Option<crate::cells::CellGrid>,
     len: usize,

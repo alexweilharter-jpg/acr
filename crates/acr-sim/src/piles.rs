@@ -14,6 +14,7 @@
 //! Off (the default) nothing is counted, no lock map is made and no random number is drawn,
 //! so the state hash stays the original one. See `docs/simulation.md` ("Corpse piles").
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::World;
@@ -28,7 +29,7 @@ pub const ROUGH: u8 = 4;
 pub const BLOCKED: u8 = 7;
 
 /// The corpse count per pile cell and the cell each counted body lies in.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Piles {
     /// Bodies per pile cell (cells without bodies are absent).
     pub counts: BTreeMap<(i32, i32), u8>,

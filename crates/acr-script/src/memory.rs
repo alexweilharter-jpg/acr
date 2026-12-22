@@ -101,6 +101,11 @@ impl Memory {
         }
     }
 
+    /// The mapped pages in address order: `(address, bytes)`.
+    pub fn pages(&self) -> impl Iterator<Item = (u32, &[u8])> {
+        self.pages.iter().zip(0u32..).filter_map(|(p, i)| Some((i << PAGE_BITS, &p.as_deref()?[..])))
+    }
+
     pub fn is_mapped(&self, addr: u32) -> bool {
         self.pages[split(addr).0].is_some()
     }

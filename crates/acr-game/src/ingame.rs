@@ -66,6 +66,7 @@ mod water_view;
 use crate::animal_sounds::Cry;
 use crate::unit_sounds::{self, SoundEvent};
 pub use interface::{GameKey, GameMouse, HudIntent};
+pub(crate) use panels::Stats;
 
 /// A drag shorter than this (window pixels) is a click.
 pub(super) const CLICK_SLOP: f32 = 4.0;

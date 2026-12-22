@@ -11,9 +11,10 @@
 
 use crate::command::PlayerId;
 use crate::world::{EntityId, World};
+use serde::{Deserialize, Serialize};
 
 /// The formation groups of one player.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FormationGroups {
     /// `GroupsSet`: the brigade ids of each group, as allocated.
     pub sets: Vec<Vec<u16>>,

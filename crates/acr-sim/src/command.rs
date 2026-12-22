@@ -7,11 +7,12 @@
 use crate::catalog::TypeId;
 use crate::tech::UpgradeId;
 use crate::world::EntityId;
+use serde::{Deserialize, Serialize};
 
 /// Player slot 0..=7 (the map's nation byte).
 pub type PlayerId = u8;
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Command {
     /// Walk to a point in world pixels. Units of a formation keep it (the formation moves);
     /// other units spread around the point.

@@ -16,10 +16,11 @@ use crate::motion::{anim_frames, set_anim, try_to_stand};
 use crate::rng::SyncRandom;
 use crate::trig::{cos, get_dir, norma, sin};
 use crate::world::{AnimKind, EntityId, FRM_DEC, Order, Unit, World};
+use serde::{Deserialize, Serialize};
 
 /// A transport's docking point (`DstX/DstY`, OB+0x84): unset at creation (0), away (−1, it
 /// sails) or docked at a land point 256 px ahead of its centre.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Dock {
     #[default]
     Unset,

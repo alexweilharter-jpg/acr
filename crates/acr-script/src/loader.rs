@@ -26,8 +26,12 @@ pub struct LoadedImage {
     pub imports: Vec<Import>,
     /// Absolute address ranges of the executable sections.
     pub code: Vec<(u32, u32)>,
+    /// Absolute address ranges the guest cannot write: the headers and the sections without `IMAGE_SCN_MEM_WRITE`.
+    pub constant: Vec<(u32, u32)>,
     /// Absolute addresses of the relocated 32-bit words (after rebasing).
     pub relocations: Vec<u32>,
+    /// FNV-1a hash of the file.
+    pub hash: u64,
 }
 
 impl LoadedImage {
@@ -47,6 +51,11 @@ impl LoadedImage {
 
 const IMAGE_SCN_MEM_EXECUTE: u32 = 0x2000_0000;
 const IMAGE_SCN_CNT_CODE: u32 = 0x20;
+const IMAGE_SCN_MEM_WRITE: u32 = 0x8000_0000;
+
+fn fnv1a(data: &[u8]) -> u64 {
+    data.iter().fold(0xCBF2_9CE4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3))
+}
 
 /// Maps `data` (a PE file parsed as `pe`) at `base` (normally `pe.image_base`).
 pub fn load(mem: &mut Memory, data: &[u8], pe: &PeImage, base: u32) -> Result<LoadedImage, PeError> {
@@ -64,6 +73,7 @@ pub fn load(mem: &mut Memory, data: &[u8], pe: &PeImage, base: u32) -> Result<Lo
     let headers = (pe.size_of_headers as usize).min(data.len());
     mem.write_bytes(base, &data[..headers]).map_err(|_| PeError("header write failed"))?;
     let mut code = Vec::new();
+    let mut constant = vec![(base, base + headers as u32)];
     for s in &pe.sections {
         let len = if s.virtual_size == 0 { s.raw_size } else { s.raw_size.min(s.virtual_size) } as usize;
         let start = s.raw_offset as usize;
@@ -74,6 +84,9 @@ pub fn load(mem: &mut Memory, data: &[u8], pe: &PeImage, base: u32) -> Result<Lo
         mem.write_bytes(base + s.virtual_address, raw).map_err(|_| PeError("section write failed"))?;
         if s.characteristics & (IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_CNT_CODE) != 0 {
             code.push((base + s.virtual_address, base + s.virtual_address + s.virtual_size.max(s.raw_size)));
+        }
+        if s.characteristics & IMAGE_SCN_MEM_WRITE == 0 {
+            constant.push((base + s.virtual_address, base + s.virtual_address + s.virtual_size.max(s.raw_size)));
         }
     }
 
@@ -103,6 +116,8 @@ pub fn load(mem: &mut Memory, data: &[u8], pe: &PeImage, base: u32) -> Result<Lo
         exports,
         imports: pe.imports.clone(),
         code,
+        constant,
         relocations,
+        hash: fnv1a(data),
     })
 }

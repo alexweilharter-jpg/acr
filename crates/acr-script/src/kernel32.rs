@@ -7,7 +7,10 @@
 //! All functions are `stdcall`: the shim table records how many argument bytes the callee
 //! pops.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
 
 use crate::heap::Heap;
 use crate::loader::{LoadedImage, THUNK_AREA, THUNK_STRIDE};
@@ -47,6 +50,17 @@ pub struct Thunk {
     pub binding: Binding,
     /// [`HostCall::memo`](crate::runtime::HostCall::memo).
     pub memo: u32,
+}
+
+impl Thunk {
+    pub fn new(dll: String, name: String) -> Self {
+        let binding = if dll.eq_ignore_ascii_case("kernel32.dll") {
+            shim(&name).map_or(Binding::Missing, Binding::Shim)
+        } else {
+            Binding::Host
+        };
+        Self { dll, name, binding, memo: 0 }
+    }
 }
 
 /// Emulated Win32 process state shared by the shims.
@@ -126,19 +140,7 @@ impl Process {
         let command_line = put(format!("\"{EXE_PATH}\"\0").as_bytes());
         let environment = put(b"\0\0");
         let environment_w = put(&[0; 4]);
-        let thunks = image
-            .imports
-            .iter()
-            .map(|i| {
-                let name = i.name.to_string();
-                let binding = if i.dll.eq_ignore_ascii_case("kernel32.dll") {
-                    shim(&name).map_or(Binding::Missing, Binding::Shim)
-                } else {
-                    Binding::Host
-                };
-                Thunk { dll: i.dll.clone(), name, binding, memo: 0 }
-            })
-            .collect();
+        let thunks = image.imports.iter().map(|i| Thunk::new(i.dll.clone(), i.name.to_string())).collect();
         Self {
             heap: Heap::new(layout.heap.0, layout.heap.1),
             thunks,
@@ -155,6 +157,56 @@ impl Process {
             environment,
             environment_w,
         }
+    }
+}
+
+/// A [`Process`]'s changing state in a savegame.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SavedProcess<'a> {
+    heap: Cow<'a, Heap>,
+    /// DLL and name of each thunk.
+    thunks: Vec<(Cow<'a, str>, Cow<'a, str>)>,
+    last_error: u32,
+    tls: Cow<'a, [Option<u32>]>,
+    regions: Cow<'a, BTreeMap<u32, u32>>,
+    virtual_next: u32,
+    next_heap_handle: u32,
+    calls: BTreeMap<Cow<'a, str>, u64>,
+    command_line: u32,
+    environment: u32,
+    environment_w: u32,
+}
+
+impl Process {
+    pub fn save(&self) -> SavedProcess<'_> {
+        SavedProcess {
+            heap: Cow::Borrowed(&self.heap),
+            thunks: self.thunks.iter().map(|t| (Cow::Borrowed(&*t.dll), Cow::Borrowed(&*t.name))).collect(),
+            last_error: self.last_error,
+            tls: Cow::Borrowed(&self.tls),
+            regions: Cow::Borrowed(&self.regions),
+            virtual_next: self.virtual_next,
+            next_heap_handle: self.next_heap_handle,
+            calls: self.calls.iter().map(|(&name, &n)| (Cow::Borrowed(name), n)).collect(),
+            command_line: self.command_line,
+            environment: self.environment,
+            environment_w: self.environment_w,
+        }
+    }
+
+    /// Puts a saved state on the process of the same DLL, just loaded.
+    pub fn restore(&mut self, saved: SavedProcess<'_>) {
+        self.heap = saved.heap.into_owned();
+        self.thunks = saved.thunks.into_iter().map(|(d, n)| Thunk::new(d.into_owned(), n.into_owned())).collect();
+        self.last_error = saved.last_error;
+        self.tls = saved.tls.into_owned();
+        self.regions = saved.regions.into_owned();
+        self.virtual_next = saved.virtual_next;
+        self.next_heap_handle = saved.next_heap_handle;
+        self.calls = saved.calls.iter().filter_map(|(name, &n)| Some((shim(name)?.name, n))).collect();
+        self.command_line = saved.command_line;
+        self.environment = saved.environment;
+        self.environment_w = saved.environment_w;
     }
 }
 

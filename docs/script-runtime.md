@@ -320,6 +320,15 @@ an empty environment, command line `"C:\American Conquest\dmcr.exe"`, a fixed cl
 Critical sections are no-ops, TLS is a host-side table, standard output and
 `OutputDebugStringA` are collected in `Process::output`. Every run is reproducible.
 
+## Saving
+
+A savegame holds the scripts' whole state (`acr_mission::saved`): the API layer's state, the files
+the scripts wrote and, per DLL, the machine (`Machine::save`: guest pages, CPU, heap, process
+state). The parts of a DLL its own code cannot write (headers and the sections without
+`IMAGE_SCN_MEM_WRITE`) are left out and come from the game file again, whose hash has to match.
+The original saves less, through `GetDataForSave`/`SetSaveData` and the registered variables
+(`RegisterVar`), which ACR does not need for that.
+
 ## Open problems
 
 * **Game API**: see the coverage table; the partial and stubbed functions wait for
@@ -327,13 +336,10 @@ Critical sections are no-ops, TLS is a host-side table, standard output and
 * **DipServer dialogs**: `CheckDipBuilding` and the page requests run outside the
   simulation tick on the local machine, like in the original (only `SendDipCommand` is a
   network command 0x5d). ACR keeps the `SendDipCommand` data in the script state until
-  the next `ProcessDipRelations`; it is not yet a `Command` of the tick stream, so replays and
-  multiplayer do not carry the player's diplomacy choices.
+  the next `ProcessDipRelations`; it is not a `Command` of the tick stream. Savegames log the
+  requests on their own (`savegame::DipInput`); multiplayer would have to carry them too.
 * **Files**: `CreateFileA` always fails. If a DLL needs data files (`CMS_Start` wants
   `start.dat`), add a read-only file provider to `Process`.
-* **Saving**: `Machine` is `Clone`, which is enough for snapshots; a compact
-  serialisation (guest pages + CPU + heap) is still to do. Script state saved by the
-  original game goes through `GetDataForSave`/`SetSaveData` and the registered variables.
 * **Hardware exceptions** (access violations, divide errors) stop the interpreter instead
   of being dispatched to SEH `__except` blocks; none of the DLLs relies on that so far.
 * **Performance**: the AI DLLs are debug builds and call `CleanGroup` for every group of every

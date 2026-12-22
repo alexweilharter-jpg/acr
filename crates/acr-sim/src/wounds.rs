@@ -10,10 +10,11 @@
 
 use crate::World;
 use crate::catalog::MotionStyle;
+use serde::{Deserialize, Serialize};
 
 /// Optional rules chosen when a game starts (recorded in the game setup and savegames).
 /// The default is the original game.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Rules {
     /// Hits land on body regions with lasting injuries ([`crate::body::Body`]).
     pub hit_locations: bool,
@@ -105,7 +106,7 @@ impl std::hash::Hash for Rules {
 }
 
 /// The body region a hit landed on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum HitRegion {
     Torso,
     Legs,

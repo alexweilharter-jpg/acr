@@ -1,6 +1,9 @@
 //! One loaded script DLL: the x86 machine plus what the runtime knows about it.
 
-use acr_script::runtime::{Host, Machine};
+use std::borrow::Cow;
+
+use acr_script::runtime::{Host, Machine, SavedMachine};
+use serde::{Deserialize, Serialize};
 
 /// What kind of script a DLL is, from its exports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +50,16 @@ pub struct ScriptVm {
     pub scratch: u32,
 }
 
+/// A [`ScriptVm`]'s changing state in a savegame.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SavedVm<'a> {
+    /// Game path of the DLL.
+    pub path: Cow<'a, str>,
+    machine: SavedMachine<'a>,
+    failed: Cow<'a, Option<String>>,
+    scratch: u32,
+}
+
 /// Instruction budget of one script call. The heaviest original `ProcessScenary` needs about
 /// 30k instructions, an AI `ProcessAI` a few hundred thousand; a call that runs much longer
 /// is stuck.
@@ -57,9 +70,18 @@ impl ScriptVm {
     /// constructors and, in missions, `OnInit` (the engine itself never calls `OnInit`; the
     /// DLLs call it from their `DllMain`).
     pub fn load(data: &[u8], path: &str, host: &mut dyn Host) -> Result<Self, String> {
-        let mut machine = Machine::new(data, path).map_err(|e| format!("{path}: {e}"))?;
+        let mut vm = Self::new(Machine::new(data, path).map_err(|e| format!("{path}: {e}"))?, path)?;
+        match vm.machine.attach(host) {
+            Ok(true) => Ok(vm),
+            Ok(false) => Err(format!("{path}: DllMain returned FALSE")),
+            Err(e) => Err(format!("{path}: DllMain: {e}")),
+        }
+    }
+
+    /// The script around a machine with its DLL loaded.
+    fn new(mut machine: Machine, path: &str) -> Result<Self, String> {
         machine.step_limit = STEP_LIMIT;
-        let (kind, tick) = if let Some(a) = machine.image.export("ProcessScenary") {
+        let (kind, tick_fn) = if let Some(a) = machine.image.export("ProcessScenary") {
             (ScriptKind::Mission, a)
         } else if let Some(a) = machine.image.export("ProcessAI") {
             (ScriptKind::Ai, a)
@@ -68,12 +90,27 @@ impl ScriptVm {
         } else {
             return Err(format!("{path}: neither ProcessScenary nor ProcessAI is exported"));
         };
-        match machine.attach(host) {
-            Ok(true) => {}
-            Ok(false) => return Err(format!("{path}: DllMain returned FALSE")),
-            Err(e) => return Err(format!("{path}: DllMain: {e}")),
+        Ok(Self { machine, kind, path: path.to_owned(), tick_fn, failed: None, last_steps: 0, scratch: 0 })
+    }
+
+    /// The script's changing state for a savegame.
+    pub fn save(&self) -> SavedVm<'_> {
+        SavedVm {
+            path: Cow::Borrowed(&self.path),
+            machine: self.machine.save(),
+            failed: Cow::Borrowed(&self.failed),
+            scratch: self.scratch,
         }
-        Ok(Self { machine, kind, path: path.to_owned(), tick_fn: tick, failed: None, last_steps: 0, scratch: 0 })
+    }
+
+    /// The script of a savegame; `data` is its DLL.
+    pub fn restore(data: &[u8], saved: SavedVm<'_>) -> Result<Self, String> {
+        let path = &*saved.path;
+        let machine = Machine::restore(data, path, saved.machine).map_err(|e| format!("{path}: {e}"))?;
+        let mut vm = Self::new(machine, path)?;
+        vm.failed = saved.failed.into_owned();
+        vm.scratch = saved.scratch;
+        Ok(vm)
     }
 
     /// Calls an export by name; a failure marks the script as failed.

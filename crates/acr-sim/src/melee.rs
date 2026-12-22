@@ -10,9 +10,10 @@
 use crate::World;
 use crate::body::{Body, ELBOW, Injury, KNEE, LimbId, Outcome, Part};
 use crate::wounds::HitRegion;
+use serde::{Deserialize, Serialize};
 
 /// How a blow is delivered (the animation picks its clip by it).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StrikeKind {
     /// Bayonet, pike, lance, spear, a sword's point: reaches deep vitals.
     Thrust,
@@ -27,7 +28,7 @@ pub enum StrikeKind {
 }
 
 /// Where the blow is aimed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum StrikeHeight {
     /// The head (and the neck).
     High,
@@ -40,7 +41,7 @@ pub enum StrikeHeight {
 }
 
 /// How a hit was struck (`HitRecord::strike`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Strike {
     pub kind: StrikeKind,
     pub height: StrikeHeight,
@@ -53,7 +54,7 @@ pub struct Strike {
 }
 
 /// A vital zone within a region (`HitRecord::critical`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Vital {
     /// Head: killed outright.
     Brain,

@@ -1502,8 +1502,9 @@ hour, minute, second, day, month, year). Neither dialog can delete a save.
     command (0x4d6ea0, network command 0x28 with the name).
 
 ACR shows its own savegames (`docs/simulation.md`, Savegames) with the same layout;
-the recordings page stays empty. The browser keeps savegames in `localStorage`. While a
-loaded game replays to its saved tick, the loading screen shows `INTF_LOAD` and a
+the recordings page stays empty. The browser keeps savegames in `localStorage`. A
+loaded game continues from its saved state; one without a state replays to its saved tick, and
+the loading screen shows `INTF_LOAD` and a
 percentage (the original restores its memory image without one).
 
 ## Game setup

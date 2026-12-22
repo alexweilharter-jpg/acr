@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 # Pure-Rust math so x87 transcendental results are identical on every host.
 libm = "0.2"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_bytes = "0.11"
 
 [features]
 # The builder of small DLLs for the tests of other crates.

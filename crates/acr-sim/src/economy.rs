@@ -11,6 +11,7 @@ use crate::fixed::Pos;
 use crate::path::{Mover, create_path, dist_to};
 use crate::trig::{get_dir, norma};
 use crate::world::{AnimKind, EntityId, FRM_DEC, Order, PLAYERS, SPEED_SH, Unit, World};
+use serde::{Deserialize, Serialize};
 
 /// Resource indices (`NRES.DAT [RESTYPES]` order).
 pub const WOOD: usize = 0;
@@ -26,7 +27,7 @@ const FOOD_PER_UNIT: i32 = 3;
 const SPAWN_PRIO: u8 = 16;
 
 /// A unit being produced (`ProduceObjLink` order).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Production {
     pub kind: TypeId,
     /// Progress, +2 per tick, done at `stages` (the unit's `BUILDSTAGES`).
@@ -47,7 +48,7 @@ const ENDLESS_FOOD_RESERVE: i32 = 500;
 pub const ENDLESS_COUNT: i32 = 1200;
 
 /// A mine bound to a deposit (`TakeResourceFromSprite`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Mine {
     /// Resource index.
     pub resource: usize,

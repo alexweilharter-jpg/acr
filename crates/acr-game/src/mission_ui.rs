@@ -5,6 +5,8 @@
 //! Coordinates are on the interface's canvas (`RealLx` × `RealLy`, see
 //! [`crate::canvas::Canvas::screen`]).
 
+use serde::{Deserialize, Serialize};
+
 use crate::hud::BOX_CORNERS;
 use crate::ui::Ctx;
 use crate::ui::draw::{Draw, Rect};
@@ -30,7 +32,7 @@ fn centre(screen: [i32; 2]) -> (i32, i32) {
 const CENTRAL_FILL: usize = 28;
 
 /// The hint line and the message list with their remaining frames.
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Messages {
     /// `AssignHint` (0x494283).
     hint: (Vec<u8>, u32),

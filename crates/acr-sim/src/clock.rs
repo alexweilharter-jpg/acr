@@ -1,7 +1,8 @@
 //! Converts real elapsed time into a whole number of fixed simulation ticks.
 
+use serde::{Deserialize, Serialize};
 /// Index of a simulation step since the start of a match.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize)]
 pub struct Tick(pub u64);
 
 /// Fixed-timestep accumulator.

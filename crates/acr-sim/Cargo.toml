@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 acr-formats.workspace = true
 libm = "0.2"
+serde = { version = "1", features = ["derive", "rc"] }

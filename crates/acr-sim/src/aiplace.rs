@@ -16,6 +16,7 @@ use crate::catalog::{ObjectType, usage};
 use crate::fixed::Pos;
 use crate::trig::norma;
 use crate::world::{EntityId, World};
+use serde::{Deserialize, Serialize};
 
 /// `InfoMap` bits.
 const I_TREES: u8 = 1;
@@ -31,7 +32,7 @@ const C_PORT: u8 = 0x20;
 
 /// The AI planning maps (`CantBuild` 0x6bc3e0, `InfoMap` 0x6bc46c), 128 px cells, shared by
 /// all nations.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PlanMaps {
     /// Cells per row (`SsMax + 1`).
     pub w: i32,
@@ -43,7 +44,7 @@ pub struct PlanMaps {
 
 /// The enemy-danger map of a computer nation (`EINF+0xb0e`, 1024 px cells: 1 enemy, 2 next
 /// to one) and the tick it was built.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Danger {
     pub w: i32,
     pub map: Vec<u8>,
@@ -51,7 +52,7 @@ pub struct Danger {
 }
 
 /// A pending building project (`BPR`, City+0x14c7c).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Project {
     pub kind: TypeId,
     pub usage: u8,
@@ -66,7 +67,7 @@ pub struct Project {
 }
 
 /// The building part of a computer player's city.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct City {
     /// `CenterX/CenterY` (128 px cells), found once.
     pub center: Option<(i32, i32)>,

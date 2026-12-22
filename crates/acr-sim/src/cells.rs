@@ -3,8 +3,9 @@
 //! scanning every object of the map ([`crate::world::SpacingIndex`],
 //! [`crate::sprite::SpriteCells`]).
 
+use serde::{Deserialize, Serialize};
 /// Keys (list indices) by the 128 px cell of their point.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellGrid {
     cols: i32,
     rows: i32,

@@ -2,10 +2,11 @@
 //! game info's pages (key I, 0x4cbde0 forces, 0x4ccbb0 deaths, 0x4ccc30 market prices,
 //! 0x4ccfe0 income), plus the score and death counts they need.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use acr_sim::world::EntityId;
 use acr_sim::{TypeId, World};
+use serde::{Deserialize, Serialize};
 
 use super::InGame;
 use crate::hud::panels::{self, GamePanel, UnitInfo};
@@ -27,12 +28,12 @@ const MARKET_ICONS: [usize; 6] = [0, 3, 2, 1, 4, 5];
 /// the world: a new object adds its `VES` to its owner, a death takes twice that away and
 /// gives the killer's owner three times (`Die`, 0x4e99d0), a capture moves five times from
 /// the old owner to the new one.
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Stats {
     /// Living objects with their owner and kill count when last seen.
-    alive: HashMap<EntityId, (u8, u16)>,
+    alive: BTreeMap<EntityId, (u8, u16)>,
     pub score: [i64; 8],
-    pub deaths: HashMap<(u8, TypeId), u32>,
+    pub deaths: BTreeMap<(u8, TypeId), u32>,
     /// Players that had objects (`Nation+0x1a78b`, "in game").
     pub present: [bool; 8],
 }

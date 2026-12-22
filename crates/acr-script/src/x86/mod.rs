@@ -14,6 +14,7 @@ pub mod block;
 pub mod decode;
 pub mod fpu;
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use decode::{Alu, BitOp, Cond, Mem, Rep, Shift, reg};
@@ -69,7 +70,7 @@ impl From<Fault> for Exception {
 type Result<T> = std::result::Result<T, Exception>;
 
 /// Architectural state of one x86 thread.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Cpu {
     /// `eax ecx edx ebx esp ebp esi edi`
     pub regs: [u32; 8],

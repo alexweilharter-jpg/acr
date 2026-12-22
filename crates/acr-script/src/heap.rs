@@ -5,11 +5,12 @@
 //! 8-byte aligned and handed out first-fit from a sorted free list, falling back to a bump
 //! pointer that maps new pages on demand.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::memory::{Memory, PAGE_SIZE};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Block {
     /// Bytes requested by the guest (`HeapSize`).
     size: u32,
@@ -17,7 +18,7 @@ struct Block {
     capacity: u32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Heap {
     start: u32,
     end: u32,

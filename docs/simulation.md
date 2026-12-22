@@ -2152,7 +2152,7 @@ No game option writes it. How the map view draws the fog is in
   - `World::state_hash()` is identical on every platform for identical inputs, so it also
     detects lockstep desyncs.
 - **Savegames** (`crates/acr-game/src/savegame.rs`, #78) build on the same property. A save
-  is not a memory dump; it holds the inputs needed to reach the state again:
+  holds the inputs needed to reach the state again, and the state itself:
   - the `GameSetup` (mission, or random map with its seed and players);
   - the player's commands per tick, as an embedded `Replay` (script orders are not
     stored: the scripts give them again);
@@ -2162,24 +2162,36 @@ No game option writes it. How the map view draws the fog is in
     building) with the tick it came before: it changes the scripts' state (alliances,
     purchases) without being a command;
   - the saved tick and `World::state_hash()` there, the camera, the selection and the
-    control groups, the name and the date.
+    control groups, the name and the date;
+  - from version 7 the state (`crates/acr-game/src/saved_state.rs`): the world
+    (`acr_sim::saved`), the scripts (docs/script-runtime.md, Saving) and the texts, score and
+    losses the interface shows. What the map and the game's definitions determine is left
+    out. It is MessagePack with field names, compressed; about 150 to 450 KB. A new field of a
+    saved type needs `#[serde(default)]`; when a field changes its meaning, raise
+    `saved_state::FORMAT`. Not saved for games on the blank field (the editor changes the map),
+    in the browser (little storage) and while a mission window is open.
 
   Format: `ACRS`, version, name, unix time, local date and time, setup, tick, hash (u64
   LE), then the `ACRR` replay blob, the dialog closes (tick deltas), from version 2 the
   diplomacy inputs (tick delta, 0 + request bytes or 1 + building index), camera,
-  selection and groups; integers are LEB128 varints like the replays. The header comes first so that the
+  selection and groups, the rules, the editor's inputs, the random map's options and the state
+  (the module's comment has every field); integers are LEB128 varints like the replays. The header comes first so that the
   load dialog lists files without decoding them. Native: `Save\<name>.sav` in the game
   folder (the original's `.sav` files start with `KASF` and are not listed); browser:
   `localStorage` key `acr-save:<name>`, base64.
 
   Loading starts the setup as a new game. Once world and scripts are there (the world does
-  not step before the mission script and the AI DLLs are loaded), `FastForward` steps to
-  the saved tick, 100 ms per frame behind the loading screen, without drawing or sounds:
+  not step before the mission script and the AI DLLs are loaded), the saved state takes their
+  place, whatever this build would simulate differently. Without a state, or with one that
+  does not fit (other game files, another `FORMAT`), `FastForward` steps to the saved tick, 100 ms per frame behind the loading screen, without drawing or sounds:
   the recorded commands are applied at their ticks and each dialog that opens is closed as
   recorded. Then the hash is compared (a differing state is logged and shown for a few
   seconds), view, selection and groups come back, and recording continues from the saved
   log. Replaying is as fast as the simulation: 18 000 ticks (30 minutes of the first
-  Columbus mission) take about 5 s.
+  Columbus mission) take about 5 s, with computer players much longer; a state is there in
+  some 50 ms. The test `a_restored_state_goes_on_like_the_saved_game` plays saved and
+  restored games side by side and compares world and scripts every tick (all missions and a
+  random map with computer players).
 
 ## Deviations and simplifications
 

@@ -9,6 +9,7 @@
 //! Buildings are placed by acr-sim's `aiplace` (the original's approximate place per kind and
 //! exact site test); with a buildings collector the DLL sends the builders.
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use acr_sim::world::EntityId;
@@ -17,7 +18,7 @@ use acr_sim::{TypeId, World};
 use crate::state::ScriptState;
 
 /// A project the city could start now (`ProposedProject`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Prop {
     pub kind: TypeId,
     /// An upgrade project (`PKind` 1) instead of a unit; `kind` is then unused.
@@ -30,7 +31,7 @@ pub struct Prop {
 }
 
 /// The AI city of a nation.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct City {
     pub props: Vec<Prop>,
     /// `PRPIndex[type]`.

@@ -16,6 +16,7 @@
 //! Off (the default) nothing is recorded and the state hash stays the original one.
 //! See `docs/simulation.md` ("Animals give up").
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use crate::trig::norma;
@@ -25,7 +26,7 @@ use crate::{EntityId, World};
 pub const LEASH_FACTOR: i32 = 3;
 
 /// Where an animal's chase began and the target it gave up on.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Leash {
     /// The chase's start (`RealX/RealY`, 1/16 px); the animal walks back here.
     pub home: (i32, i32),
@@ -34,7 +35,7 @@ pub struct Leash {
 }
 
 /// The leashes of the animals on a chase, by unit index.
-#[derive(Debug, Clone, Default, Hash)]
+#[derive(Debug, Clone, Default, Hash, Serialize, Deserialize)]
 pub struct Leashes {
     pub map: BTreeMap<u32, Leash>,
 }

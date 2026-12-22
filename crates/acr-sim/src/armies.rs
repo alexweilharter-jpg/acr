@@ -7,6 +7,7 @@
 //! cell is an army of its own.
 
 use crate::world::{PLAYERS, World};
+use serde::{Deserialize, Serialize};
 
 /// `StrCod` (0x644454): the army category of a `USAGE`, 0xFF = not counted. The engine's
 /// table has 26 entries and is read past its end for the usages from 26 on (the bytes of the
@@ -17,7 +18,7 @@ const CATEGORY: [u8; 35] = [
 ];
 
 /// An army (`ArmyInfo`, 12 bytes).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Army {
     /// `MinX, MinY, MaxX, MaxY` in 256 px cells (bytes).
     pub bounds: [u8; 4],
@@ -30,7 +31,7 @@ pub struct Army {
 }
 
 /// The `EnemyInfo` groups and their armies.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EnemyArmies {
     /// `EINF[nat]` as the index of the nation that created it (`BasicNation`), `None` for
     /// none (always for nation 7); formed at the first tick.

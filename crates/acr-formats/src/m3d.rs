@@ -15,6 +15,7 @@
 //! length is only used to skip unknown chunks. The saver writes the last chunk (`UORG`)
 //! with a length 4 bytes too large, so its payload swallows the closing `ENDM`.
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// A chunk tag as stored in the file, e.g. `*b"SURF"`.
@@ -126,7 +127,7 @@ impl<T: Copy> Grid<T> {
 
 /// Sprite list an object in `TRE1`/`TREE` belongs to; the names are the list files the
 /// engine loads for each group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum SpriteGroup {
     /// `AG`: `treelist`.
     Trees,

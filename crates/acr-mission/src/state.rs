@@ -1,6 +1,7 @@
 //! Engine-side script state: what `dmcr.exe` keeps for the scripts (`ScenaryInterface
 //! SCENINF` at 0x28b7748 and the registries around it), shared by the mission and all AI DLLs.
 
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use acr_formats::M3dMap;
@@ -26,7 +27,7 @@ pub const SCRIPT_PERIOD: u64 = 8;
 pub const TIMER_STEP: i32 = 8 << acr_sim::world::SPEED_SH;
 
 /// A script timer (`GTimer`, 0x28b77ff + 6·n).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Timer {
     /// Remaining time, in `GetGlobalTime` units.
     pub left: i32,
@@ -56,7 +57,7 @@ impl Timer {
 }
 
 /// A named zone of the map (`ActiveZone`, 0x11 bytes at 0x28b83e8; from `ZON1`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Zone {
     /// Centre and radius in world pixels.
     pub x: i32,
@@ -68,14 +69,14 @@ pub struct Zone {
 }
 
 /// A named unit group of the map (`ActiveGroup`, 0x31 bytes at 0x28b83dc; from `ZON1`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapGroup {
     pub name: String,
     pub members: Vec<Member>,
 }
 
 /// A group member: unit index and the serial it had when it joined.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Member {
     pub id: u16,
     pub serial: u16,
@@ -86,7 +87,7 @@ pub const NO_UNIT: u16 = 0xFFFF;
 
 /// A scripted per-group process (`SGP_*`, node of the list at group+0x16). Only the head
 /// runs, once per script call.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum GroupOrder {
     /// `SGP_ComeIntoBuilding` (`'IBLD'`, handler 0x577945): keep sending members into a building.
     ComeIntoBuilding { building: u16, serial: u16 },
@@ -106,7 +107,7 @@ pub enum GroupOrder {
 }
 
 /// A script unit group (`UnitsGroup`, 0x22 bytes at 0x28b7760).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Group {
     pub members: Vec<Member>,
     /// `+0x11` StartNMask: given to units produced into the group.
@@ -116,7 +117,7 @@ pub struct Group {
 }
 
 /// A unit a script ordered (`ProduceUnit`): when it is born it joins `group`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Production {
     pub building: EntityId,
     pub kind: TypeId,
@@ -127,7 +128,7 @@ pub struct Production {
 }
 
 /// A light spot (`SetLightSpot`): reveals the fog around a point for the local player.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LightSpot {
     pub x: i32,
     pub y: i32,
@@ -135,7 +136,7 @@ pub struct LightSpot {
 }
 
 /// Settings the scripts can query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScriptSetup {
     /// Difficulty per nation (`CITY[n].Difficulty`): 0 easy, 1 normal, 2 hard, 3 very hard,
     /// 4 impossible. Missions give the menu's choice to nations 0..=6; random maps give
@@ -153,7 +154,7 @@ impl Default for ScriptSetup {
 }
 
 /// Per-unit data the scripts need that the simulation does not keep.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct UnitExtra {
     /// Alliance mask override (`OneObject+0x9a`); `None` = the nation's mask.
     pub nmask: Option<u8>,
@@ -188,19 +189,24 @@ impl CallCounts {
 }
 
 /// The engine-side state of the script API.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScriptState {
     pub setup: ScriptSetup,
+    #[serde(skip)]
     pub texts: MissionTexts,
     /// Raw trigger words as stored: `!value`, so a zeroed array reads as all ones and every
     /// trigger is 0xFF at mission start (the scripts rely on it).
+    #[serde(with = "acr_sim::saved::array")]
     pub triggers: [u16; TRIGGERS],
+    #[serde(with = "acr_sim::saved::array")]
     pub timers: [Timer; TIMERS],
+    #[serde(with = "acr_sim::saved::array")]
     pub light_spots: [LightSpot; LIGHT_SPOTS],
     /// The local player's fog of war while the scripts run (the host puts it here for each
     /// tick, see `Scripts::set_fog`); `None` reads as everything visible, like fog off.
     pub fog: Option<acr_sim::fog::Fog>,
     /// `TextDisable[52]`: hidden `{A}`..`{z}` sections of `#BRIEFING`.
+    #[serde(with = "acr_sim::saved::array")]
     pub text_disable: [bool; 52],
     /// `Victory`, `LooseGame` flags; once set the game stops.
     pub victory: bool,
@@ -237,12 +243,15 @@ pub struct ScriptState {
     pub errors: u32,
     pub error_log: Vec<String>,
     /// Calls per API function (for coverage reports).
+    #[serde(skip)]
     pub calls: CallCounts,
     /// Calls to functions that have no entry at all.
+    #[serde(skip)]
     pub unknown_calls: BTreeMap<String, u64>,
     /// Orders given while loading (DllMain, InitAI), delivered with the first tick.
     pub pending_commands: Vec<Command>,
     /// The game's interface texts (`GetTextByID`; `Comment.txt`, `Text/*.txt`, ...).
+    #[serde(skip)]
     pub strings: Texts,
     /// Answers to questions for the script call being (re)run, in order.
     pub answers: VecDeque<u32>,
@@ -251,6 +260,7 @@ pub struct ScriptState {
     /// AI parameters given by `StartAI`: land type per nation (`GetLandType`).
     pub land_type: [u8; 8],
     /// The map's `TOP1` areas ("top zones").
+    #[serde(skip)]
     pub topo: Option<Areas>,
     /// Script productions waiting for their unit to be born.
     pub production: Vec<Production>,
@@ -262,14 +272,20 @@ pub struct ScriptState {
     pub mirrors: BTreeMap<u8, BTreeSet<u16>>,
     /// Game files the scripts may read (`RReset`/`Gopen`; DipServer's `Dip\*`), by normalized
     /// path; files they write live here too.
+    #[serde(skip)]
     pub files: BTreeMap<String, Vec<u8>>,
+    /// The files of [`ScriptState::files`] the scripts created or wrote to.
+    #[serde(skip)]
+    pub written: BTreeSet<String>,
     /// Open file handles: path and read/write position.
     pub open_files: BTreeMap<u32, (String, usize)>,
     pub next_file: u32,
     /// `SendDipCommand` data waiting for `PerformDipCommand`.
     pub dip_commands: Vec<Vec<u8>>,
     /// Log every API call into `trace_log` (`acr mission-run --trace`).
+    #[serde(skip)]
     pub trace: bool,
+    #[serde(skip)]
     pub trace_log: Vec<String>,
     /// Guest copies handed out (`GetTextByID` strings, link lists), per machine and key.
     pub text_cache: BTreeMap<(u8, Vec<u8>), u32>,
@@ -318,6 +334,7 @@ impl ScriptState {
             cities: Default::default(),
             mirrors: BTreeMap::new(),
             files: BTreeMap::new(),
+            written: BTreeSet::new(),
             open_files: BTreeMap::new(),
             next_file: 0x4000,
             dip_commands: Vec::new(),
@@ -440,6 +457,12 @@ impl ScriptState {
         self.next_file += 1;
         self.open_files.insert(self.next_file, (path, 0));
         self.next_file
+    }
+
+    /// Creates a file of [`ScriptState::files`], or empties it.
+    pub fn create_file(&mut self, path: &str) {
+        self.written.insert(path.to_owned());
+        self.files.insert(path.to_owned(), Vec::new());
     }
 
     /// Reports a script error like `IntErr` (0x55b581; silent in the original unless an

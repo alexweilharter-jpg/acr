@@ -81,7 +81,13 @@ impl SaveStore for FolderSaves {
     fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
         std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
         let path = self.path(name);
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+        // A new file takes the old one's place in one step: neither a crash nor a full disk in
+        // the middle of writing costs the file that was there.
+        let new = path.with_added_extension("new");
+        std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, &path)).map_err(|e| {
+            let _ = std::fs::remove_file(&new);
+            format!("{}: {e}", path.display())
+        })
     }
 }
 
@@ -229,5 +235,20 @@ mod tests {
         assert_eq!(s.list(), ["a", "b"]);
         assert_eq!(s.read("a").unwrap(), b"1");
         assert!(s.read("c").is_none());
+    }
+
+    /// Saving again replaces the file and leaves nothing else behind; what cannot be written
+    /// leaves the old file as it was.
+    #[test]
+    fn a_folder_store_replaces_files() {
+        let dir = std::env::temp_dir().join(format!("acr-saves-{}", std::process::id()));
+        let mut saves = FolderSaves::files(&dir, "Save", "sav");
+        saves.write("a", b"long first version").unwrap();
+        saves.write("a", b"second").unwrap();
+        assert_eq!(saves.read("a").as_deref(), Some(&b"second"[..]));
+        assert_eq!(saves.list(), ["a"]);
+        assert_eq!(std::fs::read_dir(dir.join("Save")).unwrap().count(), 1);
+        assert!(saves.write("b/c", b"").is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

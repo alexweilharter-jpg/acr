@@ -14,6 +14,7 @@
 //! Off (the default), no type is added, nothing here runs, no random number is drawn and the
 //! state hash is unchanged. See `docs/simulation.md`, "Mortar".
 
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -55,7 +56,7 @@ pub const MAX_ZONES: usize = 8;
 pub const ZONE_RADIUS: (i32, i32) = (32, 800);
 
 /// One engagement zone: a circle on the ground (world px).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Zone {
     pub x: i32,
     pub y: i32,
@@ -63,7 +64,7 @@ pub struct Zone {
 }
 
 /// A mortar's zones and whether it shells them.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Mortar {
     pub zones: Vec<Zone>,
     /// The zone it looks at first next time.

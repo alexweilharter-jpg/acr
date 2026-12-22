@@ -1,5 +1,6 @@
 //! The world: map, players, units and buildings, map objects, and the tick loop.
 
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use acr_formats::m3d::{M3dMap, Sprite, SpriteGroup};
@@ -29,14 +30,14 @@ pub const START_STOCK: [i32; 8] = [500_000, 500_000, 500_000, 500_000, 500_000, 
 
 /// Stable id of a unit or building: its slot in [`World::units`]. Slots are never reused
 /// within a match, so ids stay unique and iteration order is creation order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct EntityId(pub u32);
 
 /// Animation a unit plays; [`AnimKind::name`] is the `.MD` animation slot to draw.
 ///
 /// Attack-related slots carry the attack index `i` (`#ATTACK` for 0, `#ATTACKi` above);
 /// index `i` belongs to stance `i + 1`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AnimKind {
     Stand,
     Rest,
@@ -94,7 +95,7 @@ impl AnimKind {
 }
 
 /// An order on a unit's order stack (`LocalOrder` chain); the last one is executed.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Order {
     /// `NewMonsterSendTo` (order type 12, link 0x5172c6): walk to a lock cell.
     SendTo { cell: (i32, i32), prio: u8 },
@@ -144,7 +145,7 @@ pub enum Order {
 }
 
 /// A unit or building (the engine's `OneObject`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Unit {
     pub id: EntityId,
     pub kind: TypeId,
@@ -360,7 +361,7 @@ pub enum ObjectRefusal {
 }
 
 /// Static map object: tree, stone, ... (`TRE1`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct MapObject {
     pub group: SpriteGroup,
     pub index: u16,
@@ -370,7 +371,7 @@ pub struct MapObject {
 }
 
 /// A player's economy (the parts of the engine's `Nation` the simulation uses).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Player {
     /// Stock by resource index (`economy::WOOD` ... `COAL`), from `RESU` at the start.
     pub resources: [i32; 8],
@@ -454,17 +455,21 @@ pub struct LoadReport {
 }
 
 /// The complete simulation state.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct World {
     pub tick: Tick,
+    #[serde(skip)]
     pub catalog: Arc<Catalog>,
+    #[serde(skip)]
     pub formations: Arc<Formations>,
+    #[serde(skip, default = "no_map")]
     pub map: Arc<MapGrid>,
     pub players: [Player; PLAYERS],
     /// Alliance mask of each nation (`NATIONS[n].NMask`), given to its new objects; `1 << n`
     /// unless scripts change it (`ChangeFriends`).
     pub nation_mask: [u8; PLAYERS],
     pub units: Vec<Unit>,
+    #[serde(skip)]
     pub objects: Vec<MapObject>,
     pub brigades: Vec<Brigade>,
     /// Unit occupancy (`UnitsField`, 0x1100d78): one bit per 16 px cell.
@@ -474,8 +479,10 @@ pub struct World {
     /// Units per 128 px cell, rebuilt at the start of every tick (derived, not hashed).
     pub buckets: Buckets,
     /// Resource deposits for mines.
+    #[serde(skip)]
     pub deposits: Vec<crate::economy::Deposit>,
     /// Gathering sources (trees, ...), static.
+    #[serde(skip)]
     pub sources: Arc<crate::gather::Sources>,
     /// The market's current rates, shared by all players.
     pub market: crate::market::Market,
@@ -484,13 +491,17 @@ pub struct World {
     /// [`World::sprites`] by cell (derived from the list, not hashed).
     pub sprite_cells: crate::sprite::SpriteCells,
     /// `ObjCharacter`s of the `COMPLEX` (fields) and `MEAT` (carcasses) sprite groups.
+    #[serde(skip)]
     pub sprite_kinds: Arc<(crate::sprite::SpriteKinds, crate::sprite::SpriteKinds)>,
     /// The map's other sprites for the spacing of new ones: `(x, y, radius)` (static).
+    #[serde(skip)]
     pub spacing: Arc<Vec<(i32, i32, i32)>>,
     /// [`World::spacing`] by 128 px cell, and the holes (static, like the list).
+    #[serde(skip)]
     pub spacing_index: Arc<SpacingIndex>,
     /// Blocking polygons and sprite characters of the map's sprite lists (static like the
     /// catalog, not hashed); empty for a world made by [`World::new`].
+    #[serde(skip)]
     pub shapes: Arc<SpriteShapes>,
     /// Command centres and the panic-chance cache.
     pub morale: crate::morale::MoraleState,
@@ -498,13 +509,16 @@ pub struct World {
     pub projectiles: crate::projectile::Projectiles,
     /// Weapon sounds of the last [`World::step`] (cleared at its start; not part of the
     /// state).
+    #[serde(skip)]
     pub sounds: Vec<crate::projectile::WeaponSound>,
     /// Units produced and buildings finished during the last [`World::step`] (the interface
     /// plays their `BORN_SOUND`, 0x49fab7 / 0x5247c2; cleared at its start; not part of the
     /// state).
+    #[serde(skip)]
     pub born: Vec<EntityId>,
     /// Units that started a flight leg in panic during the last [`World::step`] (the
     /// interface shows their shouts, 0x600bc8; cleared at its start; not part of the state).
+    #[serde(skip)]
     pub shouts: Vec<EntityId>,
     /// The 3D boxes of buildings.
     pub bars: crate::bars::Bars,
@@ -533,11 +547,12 @@ pub struct World {
     pub thrown: Vec<crate::projectile::Thrown>,
     /// The blast that throws whoever it kills (0x671314/0x671318/0x67131c: x, y in pixels
     /// and the weapon's `DETONATOR` force), set only while an explosion deals its damage.
+    #[serde(skip)]
     pub detonation: Option<(i32, i32, i32)>,
     /// Why each dead unit died, by unit index, for the renderer only (deaths by cause,
     /// wounds and blood). Not part of the state hash: savegames replay their commands and
     /// record it again.
-    pub deaths: std::collections::HashMap<u32, crate::combat::DeathRecord>,
+    pub deaths: std::collections::BTreeMap<u32, crate::combat::DeathRecord>,
     /// Recent hits on units and buildings, oldest first, for the renderer only (blood
     /// splatter, later hit reactions): kept for [`crate::combat::HIT_KEEP`] ticks, at most
     /// [`crate::combat::HIT_CAP`]. Not part of the state hash, not saved.
@@ -552,31 +567,39 @@ pub struct World {
     /// The flight direction of the round now doing damage (world pixels, not normalised),
     /// set by the projectiles around their damage so that hits record where the ball really
     /// came from (a ricochet) rather than the attacker. Render only, not hashed.
+    #[serde(skip)]
     pub hit_dir: Option<(i32, i32)>,
     /// Where that round is (world pixels): a hit on a building records it instead of the
     /// building's centre, so splinters and dust fly off the wall it struck (#226). Render
     /// only, not hashed.
+    #[serde(skip)]
     pub hit_at: Option<(i32, i32)>,
     /// The energy (0..=100) of the ploughing ball now doing damage, and its height above
     /// the ground (pixels) where it strikes, for the injuries of the hit-locations rule
     /// (`crate::body::injure`). Set by the projectiles around their damage; not hashed.
+    #[serde(skip)]
     pub hit_energy: Option<u8>,
+    #[serde(skip)]
     pub hit_height: Option<i32>,
     /// How far (pixels) the victim of the round damage now dealt stood from the burst, for
     /// a shell's direct hit (`crate::body::shell_direct`, hit-locations rule). Set by the
     /// projectiles around their damage; not hashed.
+    #[serde(skip)]
     pub hit_close: Option<i32>,
     /// The cause the hit now dealt counts as, whatever the sender's weapon: a fragment
     /// ([`crate::shrapnel`]) wounds as a shell's. Only with the hit-locations rule; not
     /// hashed.
+    #[serde(skip)]
     pub hit_cause: Option<crate::combat::DeathCause>,
     /// What is left of a ploughing ball ([`crate::projectile::Plough`]) while it explodes,
     /// handed to its bounce. Only during `explode` and only with the hit-locations rule;
     /// not hashed.
+    #[serde(skip)]
     pub plough_carry: Option<crate::projectile::Plough>,
     /// The fire mode ([`crate::projectile::Shot`]) of the shot being created,
     /// handed to its projectiles and their children. Only with the hit-locations rule and only
     /// while a gun shoots or a ball explodes; not hashed.
+    #[serde(skip)]
     pub shot_carry: crate::projectile::Shot,
     /// Coast places, islands and the computer players' landing setup (derived from the map
     /// and refreshed every tick; not hashed, the landings' orders are in `brigades`).
@@ -616,8 +639,13 @@ pub struct World {
     pub leashes: crate::leash::Leashes,
 }
 
+/// The map of a [`World`] read from a savegame until [`crate::saved`] puts the real one in.
+fn no_map() -> Arc<MapGrid> {
+    Arc::new(MapGrid::open(0))
+}
+
 /// Unit indices per 128 px cell (8 × 8 lock cells).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Buckets {
     side: i32,
     cells: Vec<Vec<u32>>,

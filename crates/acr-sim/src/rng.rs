@@ -1,5 +1,6 @@
 //! Deterministic pseudo-random numbers (PCG32), identical on every platform.
 
+use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rng {
     state: u64,
@@ -59,7 +60,7 @@ static SYNC_TABLE: [u16; SYNC_TABLE_LEN] = {
 /// (0..=32767) and advances the 13-bit index. Game logic that must behave like the original
 /// (motion, path search cooldowns) draws from this, in the original call order. The index is
 /// 0 at the start of a match (0x53de83) unless a seed sets it (0x546fd4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct SyncRandom {
     pub index: u16,
 }

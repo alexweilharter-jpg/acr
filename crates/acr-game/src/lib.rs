@@ -31,6 +31,7 @@ pub mod native;
 mod pacing;
 mod perf;
 mod random_map;
+mod saved_state;
 mod savegame;
 mod suspend;
 pub mod tactics;
