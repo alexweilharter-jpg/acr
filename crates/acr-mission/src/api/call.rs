@@ -39,6 +39,7 @@ impl Call<'_, '_> {
     }
 
     /// The `i`th argument as a raw 32-bit stack slot.
+    #[inline]
     pub fn u32(&self, i: u32) -> Result<u32> {
         self.raw.arg(i)
     }
@@ -79,17 +80,25 @@ impl Call<'_, '_> {
     }
 
     /// The handle a pointer argument points to.
+    #[inline]
     pub fn handle(&self, i: u32) -> Result<Handle> {
         let addr = self.u32(i)?;
         self.handle_at(addr)
     }
 
+    /// The handle at `addr`. At an unmapped address it is one with no magic, so not a handle
+    /// of anything: the AI DLLs index their group arrays with the area of a spot that has none
+    /// (0xFFFE, half a megabyte behind the array), where the original read some other heap
+    /// block, found no magic and ignored the call.
+    #[inline]
     pub fn handle_at(&self, addr: u32) -> Result<Handle> {
         if addr == 0 {
             return Err(Error::Host(format!("{}: null handle", self.raw.name)));
         }
         let mem = &self.raw.mem;
-        Ok(Handle { addr, index: mem.read_u16(addr)?, serial: mem.read_u16(addr + 2)?, magic: mem.read_u32(addr + 4)? })
+        let read = || Ok((mem.read_u16(addr)?, mem.read_u16(addr + 2)?, mem.read_u32(addr + 4)?));
+        let (index, serial, magic) = read().unwrap_or_else(|_: acr_script::memory::Fault| (u16::MAX, 0, 0));
+        Ok(Handle { addr, index, serial, magic })
     }
 
     /// Writes a handle (index, serial, magic) to guest memory.

@@ -19,7 +19,8 @@ ACR_GAME_DIR=<game-dir> cargo test -p acr-script --test original_dlls
 | `pe` | PE32 reader: sections, imports, exports, base relocations |
 | `memory` | 4 GiB guest address space in 64 KiB pages, allocated on demand; unmapped access is a `Fault` |
 | `x86::decode` | instruction decoder (own implementation, no dependency) |
-| `x86` | integer execution, eager and exact flags |
+| `x86` | integer execution of one instruction, eager and exact flags |
+| `x86::block` | runs whole basic blocks of the common instructions, with the same results |
 | `x86::fpu` | x87 on `f64` registers, `libm` for transcendental functions |
 | `loader` | maps a DLL at its image base, applies relocations, points every IAT slot at a thunk |
 | `runtime` | `Machine` (CPU + memory + process per DLL), interpreter loop, import dispatch, `Host` trait |
@@ -47,7 +48,12 @@ result in `eax` and returns to the caller. `Machine::call` pushes a sentinel ret
 and runs until the guest returns to it; the stack pointer and SEH chain are restored after
 every call, also after errors, so a failed tick does not poison the next one.
 
-Decoded instructions are cached per address of the image (code is never modified).
+Code is never modified, so each run of instructions up to its first branch is translated once
+per start address (`x86::block`): the common 32-bit forms become operations with resolved
+operands, everything else keeps its decoded instruction and goes through `Cpu::execute`. The
+flags of the last arithmetic operation are kept as its operands and worked out when an
+instruction reads them. The instruction limit of a call is checked after each block. An import
+remembers the host function its name stands for (`HostCall::memo`).
 
 ## Calling conventions found
 
@@ -330,9 +336,14 @@ Critical sections are no-ops, TLS is a host-side table, standard output and
   original game goes through `GetDataForSave`/`SetSaveData` and the registered variables.
 * **Hardware exceptions** (access violations, divide errors) stop the interpreter instead
   of being dispatched to SEH `__except` blocks; none of the DLLs relies on that so far.
-* **Performance**: not profiled yet; a debug build runs `script-check` (static analysis
-  plus about 6 M executed instructions) in 7.5 s. Flags are computed eagerly; lazy flags and block
-  caching are possible if ticks get expensive.
+* **Performance**: the AI DLLs are debug builds and call `CleanGroup` for every group of every
+  area, thousands of times a tick, so the interpreter is the largest part of a tick with
+  computer players. Running by blocks made a two-AI random map (4000 ticks) 2.3 times as fast.
+  `acr mission-run` prints the slowest ticks and the most called functions.
+* **Wild pointers**: a handle at an unmapped address counts as no handle. `May.dll` looks up the
+  group of area 0xFFFE when a building stands on a spot without an area (mission `Cortez1`); the
+  original read another heap block there and ignored the call, ACR used to stop that AI for good.
+  A guest instruction that reads unmapped memory itself still stops its script.
 
 ## API coverage
 

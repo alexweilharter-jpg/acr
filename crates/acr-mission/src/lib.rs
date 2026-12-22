@@ -586,32 +586,49 @@ mod tests {
 
     use super::*;
 
-    /// A mission whose `ProcessScenary` returns `AskQuestion("Q")`.
-    fn asking_mission() -> Vec<u8> {
-        let dll = TestDll { imports: vec![("dmcr.exe", vec!["AskQuestion"])] };
-        // 0: the entry point (`mov eax, 1; ret 12`); 0x10: `ProcessScenary`; 0x40: the id.
+    /// Address of the string `"Q"` in [`mission_calling`]'s DLL.
+    const Q: u32 = BASE + CODE_RVA + 0x40;
+
+    /// A mission whose `ProcessScenary` returns `import(arg)`.
+    fn mission_calling(import: &'static str, arg: u32) -> Vec<u8> {
+        let dll = TestDll { imports: vec![("dmcr.exe", vec![import])] };
+        // 0: the entry point (`mov eax, 1; ret 12`); 0x10: `ProcessScenary`; 0x40: a string.
         let mut code = vec![0xB8, 1, 0, 0, 0, 0xC2, 12, 0];
         code.resize(0x10, 0x90);
         code.push(0x68);
-        code.extend((BASE + CODE_RVA + 0x40).to_le_bytes());
-        call_iat(&mut code, dll.iat("AskQuestion"));
+        code.extend(arg.to_le_bytes());
+        call_iat(&mut code, dll.iat(import));
         code.extend([0x83, 0xC4, 4, 0xC3]);
         code.resize(0x40, 0x90);
         code.extend(b"Q\0");
         dll.build(&code, &[("ProcessScenary", 0x10)])
     }
 
+    /// A world just before a tick on which the mission script runs, with the mission loaded.
+    fn start(mission: &[u8]) -> (World, Scripts) {
+        let mut world = World::new(acr_sim::map::MapGrid::open(1).into(), Default::default(), Default::default());
+        let texts = b"#Q Title\r\nYes or no?\r\n";
+        let mut scripts = Scripts::new(&M3dMap::default(), &world, texts, ScriptSetup::default());
+        scripts.load_mission(&mut world, mission, "test.dll").unwrap();
+        world.tick.0 = SCRIPT_PERIOD - 2;
+        (world, scripts)
+    }
+
+    /// `May.dll` asks for the group of area 0xFFFE (a building on a spot without an area),
+    /// half a megabyte behind its array: not a group, but no reason to stop the AI.
+    #[test]
+    fn a_handle_at_an_unmapped_address_is_no_group() {
+        let (mut world, mut scripts) = start(&mission_calling("CleanGroup", 0x0180_0000));
+        scripts.tick(&mut world);
+        assert!(scripts.errors().is_empty(), "{:?}", scripts.errors());
+    }
+
     /// The tick a question interrupts is rerun after the answer, with the orders that were
     /// already given in it.
     #[test]
     fn orders_before_a_question_survive_it() {
-        let mut world = World::new(acr_sim::map::MapGrid::open(1).into(), Default::default(), Default::default());
-        let texts = b"#Q Title\r\nYes or no?\r\n";
-        let map = M3dMap::default();
-        let mut scripts = Scripts::new(&map, &world, texts, ScriptSetup::default());
-        scripts.load_mission(&mut world, &asking_mission(), "test.dll").unwrap();
+        let (mut world, mut scripts) = start(&mission_calling("AskQuestion", Q));
         assert!(scripts.asks);
-        world.tick.0 = SCRIPT_PERIOD - 2;
         let order = Command::Stop { player: 0, units: vec![EntityId(1)] };
         scripts.state.pending_commands.push(order.clone());
 

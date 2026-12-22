@@ -114,6 +114,7 @@ pub struct HostCall<'a> {
 
 impl HostCall<'_> {
     /// The `i`th 32-bit stack argument.
+    #[inline]
     pub fn arg(&self, i: u32) -> Result<u32> {
         Ok(self.mem.read_u32(self.cpu.esp().wrapping_add(4 + 4 * i))?)
     }

@@ -111,7 +111,11 @@ impl ScriptVm {
         let r = self.machine.call(host, addr, args);
         self.last_steps = self.machine.steps - before;
         r.map_err(|e| {
-            let at = self.machine.last_error_eip.map(|a| format!(" (eip {a:#010x})")).unwrap_or_default();
+            let at = match self.machine.last_error_eip.map(|a| (a, self.machine.import_at(a))) {
+                Some((_, Some((_, import)))) => format!(" (in {import})"),
+                Some((a, None)) => format!(" (eip {a:#010x})"),
+                None => String::new(),
+            };
             let msg = format!("{}: {name}: {e}{at}", self.path);
             self.failed = Some(msg.clone());
             msg
