@@ -257,7 +257,7 @@ transliterated Russian names or the values; `?` marks guesses, blank means unkno
 | `PORT` | `sii` | 8 | 8 | animation and point |
 | `PORTION` | `#(si)` | 10 | 10 | resources carried per trip? |
 | `PRICE` | `#(si)` | 243 | 243 | cost: resource (`WOOD GOLD STONE FOOD IRON COAL`) and amount |
-| `PRIEST` | | 1 | 1 | flag |
+| `PRIEST` | | 1 | 1 | flag: heals wounded friends, attacks nobody |
 | `PRODUCER` | `#(sii)` | 4 | 4 | mines: resource and two rates |
 | `PROMAX` | `i` | 112 | 111 | |
 | `PROMAX2` | `ii` | 116 | 104 | |
@@ -280,7 +280,7 @@ transliterated Russian names or the values; `?` marks guesses, blank means unkno
 | `SETACTIVEPOINT` | `s i` + dirs × `ii` | 77 | 66 | "Activepoints for shot": animation, frame, shot origin per direction |
 | `SETACTIVEPOINT2` | `s i` + 2·dirs × `ii` | 4 | 3 | two origins per direction |
 | `SETANMPARAM` | `iiii` | 119 | 119 | "offset of picture(x,y) sprites/picture sprite_width" |
-| `SHAMAN` | | 7 | 7 | flag |
+| `SHAMAN` | | 7 | 7 | flag: heals wounded friends, fights hand to hand |
 | `SHIELD` | `i` | 6 | 6 | shield value |
 | `SHOWDELAY` | | 166 | 163 | flag |
 | `SHOWIDLE` | | 18 | 18 | flag: listed by the idle button |

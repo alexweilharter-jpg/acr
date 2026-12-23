@@ -75,6 +75,9 @@ fn defender_in(w: &World, (cx, cy): (i32, i32), mask: u8) -> Option<usize> {
 ///   any distance) prevents the capture. An AI's artillery piece blows itself up instead
 ///   when outnumbered (1 defender against at least 1 capturer, 2 against more than 3, 3
 ///   against more than 7, 4 against more than 10).
+/// - Undefended and marked `AutoKill` (the buildings of a computer player from difficulty 1 on),
+///   it is destroyed first: a finished house goes over with 1999 life and burns down unless it is
+///   repaired.
 /// - Undefended, the object changes sides ([`change_side`]); a peasant captured by an AI
 ///   whose victim nation plays at difficulty 3 or more dies instead.
 pub fn try_capture(w: &mut World, i: usize) {
@@ -137,8 +140,20 @@ pub fn try_capture(w: &mut World, i: usize) {
         }
     }
     let Some(new) = taker.filter(|_| found) else { return };
-    let old = usize::from(w.units[i].owner) & 7;
-    if w.ai[usize::from(new) & 7] && t.role.usage == usage::PEASANT && w.difficulty[old] >= 3 {
+    let u = &w.units[i];
+    let old = usize::from(u.owner) & 7;
+    // On its way out of a building or over water, it dies instead (0x52f21c in Fight Back 1.50).
+    if u.unlimited && u.inside_of.is_none() {
+        crate::combat::die(w, i);
+        return;
+    }
+    // `AutoKill` (0x52f235): a finished house changes hands burning, anything else is lost.
+    if u.auto_kill {
+        crate::combat::destruct_building(w, i);
+        if !w.units[i].living() {
+            return;
+        }
+    } else if w.ai[usize::from(new) & 7] && t.role.usage == usage::PEASANT && w.difficulty[old] >= 3 {
         crate::combat::destruct_building(w, i);
         return;
     }

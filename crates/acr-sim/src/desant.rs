@@ -80,12 +80,9 @@ pub struct DesantCity {
     /// `MyIsland` (+0xeb15), 0xFF unknown.
     pub my_island: u8,
     /// `SetAIProperty` (+0xeb56), all bits set at the start; bit 1: new ships join the fleet.
-    #[serde(default = "all_on")]
     pub properties: u8,
-}
-
-fn all_on() -> u8 {
-    0xFF
+    /// The port that builds the fishing boats; the others build the warships ([`choose_ports`]).
+    pub fishing_port: Option<EntityId>,
 }
 
 impl Default for DesantCity {
@@ -98,7 +95,8 @@ impl Default for DesantCity {
             max_in_transport: 80,
             transport: None,
             my_island: 0xFF,
-            properties: all_on(),
+            properties: 0xFF,
+            fishing_port: None,
         }
     }
 }
@@ -295,6 +293,38 @@ pub fn check_island(w: &mut World, nation: u8) {
     w.desant.cities[k].my_island = island;
 }
 
+/// Fight Back's division of labour between a computer player's ports (0x420743), every 1024
+/// ticks per nation: the port farthest from the middle of nation 0's island builds only
+/// fishing boats, all others only warships (the original marks them with their stand-ground and
+/// no-search flags). ACR: without nation 0 the first other nation with an island counts.
+fn choose_ports(w: &mut World, nation: usize) {
+    let Some(areas) = w.map.land_areas.as_ref() else { return };
+    let island = (0..7).filter(|&n| n != nation).map(|n| w.desant.cities[n].my_island).find(|&i| i != 0xFF);
+    let Some(island) = island else { return };
+    let (mut n, mut sum) = (0, (0, 0));
+    for (&(x, y), _) in areas.centers.iter().zip(&w.desant.islands).filter(|&(_, &i)| i == island) {
+        (n, sum) = (n + 1, (sum.0 + x, sum.1 + y));
+    }
+    if n == 0 {
+        return;
+    }
+    let centre = Pos::new((sum.0 << 10) / n, (sum.1 << 10) / n);
+    let port = ports(w, nation as u8)
+        .max_by_key(|u| (norma(u.pos.x - centre.x, u.pos.y - centre.y), std::cmp::Reverse(u.id)))
+        .map(|u| u.id);
+    w.desant.cities[nation].fishing_port = port;
+}
+
+/// The nation's finished ports.
+pub fn ports(w: &World, nation: u8) -> impl Iterator<Item = &crate::world::Unit> {
+    w.living().filter(move |u| {
+        u.building
+            && u.owner == nation
+            && u.stage >= w.max_stage(u)
+            && w.catalog.get(u.kind).role.usage == crate::catalog::usage::PORT
+    })
+}
+
 /// The engine's per-tick landing upkeep (main loop 0x4a63bb, 0x4a651a), before `tmtmt`
 /// advances: one coast place, and every 256 ticks one nation's island.
 pub fn tick(w: &mut World) {
@@ -303,6 +333,10 @@ pub fn tick(w: &mut World) {
     let tmtmt = w.tick.0;
     if tmtmt & 0xff == 1 {
         check_island(w, ((tmtmt >> 8) & 7) as u8);
+    }
+    let nation = ((tmtmt >> 7) & 7) as usize;
+    if tmtmt & 0x7f == 7 && w.ai[nation] {
+        choose_ports(w, nation);
     }
 }
 
@@ -345,13 +379,18 @@ fn find_cost_point_ex(w: &World, x: i32, y: i32, mask: u8) -> Option<usize> {
 }
 
 /// `City::RegisterNewUnit` (0x42dda3) for the new objects of a computer player: a transport
-/// gets a brigade with the diversion order (0x42ded0). The other branches only fill the
-/// city's lists, which the AI DLLs (all with a units collector) do not use.
+/// gets a brigade with the diversion order (0x42ded0), a warship a fleet ([`crate::fleet`]).
+/// The other branches only fill the city's lists, which the AI DLLs (all with a units
+/// collector) do not use.
 pub fn register_new_unit(w: &mut World, i: usize) {
     let u = &w.units[i];
     let k = usize::from(u.owner & 7);
     let t = w.catalog.get(u.kind);
-    if !w.ai[k] || u.building || !t.transport || t.peasant || t.officer || t.drummer {
+    if !w.ai[k] || u.building || t.peasant || t.officer || t.drummer {
+        return;
+    }
+    if !t.transport {
+        crate::fleet::register(w, i);
         return;
     }
     let order = Diversion {
@@ -362,25 +401,8 @@ pub fn register_new_unit(w: &mut World, i: usize) {
         start_time: 10_000_000,
         last_seen: 0,
     };
-    let owner = u.owner;
-    let id = u.id;
-    let number = crate::formation::free_number(w, owner);
-    w.brigades.push(crate::formation::Brigade {
-        owner,
-        alive: true,
-        shape: 0,
-        dir: 0,
-        members: vec![Some(id)],
-        slots: Vec::new(),
-        orders: vec![crate::formation::BOrder::Diversion(Box::new(order))],
-        att_enm: false,
-        shooters: false,
-        kind: None,
-        bonus: (0, 0),
-        stand_timer: 0,
-        stamp: 0,
-        number,
-    });
+    let (owner, id) = (u.owner, u.id);
+    crate::formation::command_brigade(w, owner, vec![Some(id)], crate::formation::BOrder::Diversion(Box::new(order)));
 }
 
 /// The transport's landing point when it is docked (`DstX > 0`), in 1/16 px.
@@ -394,9 +416,8 @@ fn docked(w: &World, t: usize) -> Option<Pos> {
 /// `NewMonsterSmartSendTo(x, y, 0, 0, 0x90, 0)` (0x52bc95) to a point in pixels.
 fn send(w: &mut World, i: usize, x: i32, y: i32) {
     let map = w.map.clone();
-    let water = w.catalog.get(w.units[i].kind).medium == crate::catalog::Medium::Water;
-    let areas = if water { map.water_areas.as_ref() } else { map.land_areas.as_ref() };
-    crate::motion::smart_send_to(&mut w.units[i], areas, x, y, 0, 0, 0x90);
+    let routes = crate::motion::Routes::of(&map, w.catalog.get(w.units[i].kind));
+    crate::motion::smart_send_to(&mut w.units[i], routes, x, y, 0, 0, 0x90);
 }
 
 fn diversion(w: &mut World, b: usize) -> &mut Diversion {

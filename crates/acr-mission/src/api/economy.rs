@@ -631,14 +631,18 @@ fn near_city(api: &Api, n: u8, k: usize, max_center: i32, max_building: i32) -> 
 fn get_units(api: &mut Api, c: &mut Call) -> Result<u32> {
     let Caller::Ai(n) = api.caller else { return Ok(0) };
     let Some(t) = api.type_arg(c, 0, c.name())? else { return Ok(0) };
-    let ready_only = c.name() == "GetReadyUnits";
     let w = &*api.world;
-    Ok(w.units
-        .iter()
-        .filter(|u| {
-            u.living() && u.owner == n && u.kind == t && (!ready_only || !u.building || u.stage >= w.max_stage(u))
-        })
-        .count() as u32)
+    if api.st.amounts.is_empty() {
+        let mut amounts = vec![(0, 0); w.catalog.len()];
+        for u in w.units.iter().filter(|u| u.living() && u.owner == n) {
+            let (all, ready) = &mut amounts[usize::from(u.kind.0)];
+            *all += 1;
+            *ready += u32::from(!u.building || u.stage >= w.max_stage(u));
+        }
+        api.st.amounts = amounts;
+    }
+    let (all, ready) = api.st.amounts.get(usize::from(t.0)).copied().unwrap_or_default();
+    Ok(if c.name() == "GetReadyUnits" { ready } else { all })
 }
 
 /// Puts units born from script productions into their destination groups

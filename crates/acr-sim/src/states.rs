@@ -88,10 +88,15 @@ pub fn allow_attack(w: &mut World, ids: &[EntityId], allow: bool) {
 }
 
 /// The interface's hold-fire toggle (`SetSearchVictim(nat, 0/1)`): `NoSearchVictim = hold`,
-/// and attacking units stop; formation members switch their formation.
+/// and attacking units stop; formation members switch their formation. Priests go on healing
+/// (0x4e5aad, 0x4e5c7e in Fight Back 1.50).
 pub fn hold_fire(w: &mut World, ids: &[EntityId], hold: bool) {
+    let catalog = w.catalog.clone();
     for i in living(w, ids) {
         for k in with_brigade(w, i) {
+            if catalog.get(w.units[k].kind).role.healer == Some(crate::catalog::Healer::Priest) {
+                continue;
+            }
             w.units[k].no_search_victim = hold;
             stop_attack(w, k);
         }

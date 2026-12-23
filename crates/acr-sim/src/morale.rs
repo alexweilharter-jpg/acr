@@ -428,15 +428,8 @@ pub fn panic_link(w: &mut World, i: usize) {
         let rx = w.random.rando();
         let (cx, cy) = p.pixels();
         let map = w.map.clone();
-        crate::motion::smart_send_to(
-            &mut w.units[i],
-            map.land_areas.as_ref(),
-            cx + (rx & 0x7f) - 64,
-            cy + (ry & 0x7f) - 64,
-            0,
-            0,
-            0x90,
-        );
+        let routes = crate::motion::Routes::of(&map, catalog.get(w.units[i].kind));
+        crate::motion::smart_send_to(&mut w.units[i], routes, cx + (rx & 0x7f) - 64, cy + (ry & 0x7f) - 64, 0, 0, 0x90);
         return;
     }
     let (x, y) = w.units[i].cell;

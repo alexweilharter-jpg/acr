@@ -1624,7 +1624,13 @@ impl InGame {
             {
                 return Some(Context::Storm(target));
             }
-            return Some(Context::Attack(target));
+            // An ally, or an enemy before priests alone (they add nothing to the selection's
+            // attacks, 0x4c3d0f in Fight Back 1.50): the units just go there.
+            let priest = Some(acr_sim::catalog::Healer::Priest);
+            let fights = |u: &Unit, e: &Unit| world.catalog.get(u.kind).role.healer != priest && u.hostile(e);
+            if world.unit(target).is_some_and(|e| units.iter().any(|u| fights(u, e))) {
+                return Some(Context::Attack(target));
+            }
         }
         if let Some(b) = self.unit_at(at, |u| u.owner == own && u.building) {
             let builders = units.iter().any(|u| world.catalog.get(u.kind).anims.contains_key("#WORK"));

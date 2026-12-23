@@ -23,6 +23,7 @@ mod stubs;
 mod tactics;
 mod units;
 mod util;
+pub(crate) mod zone_scan;
 
 pub use economy::run_production;
 
@@ -200,8 +201,8 @@ mod tests {
         assert!(missing.is_empty(), "{} functions missing: {missing:?}", missing.len());
         assert_eq!(
             functions().count(),
-            271,
-            "210 dmcr.exe functions, 7 more in Fight Back, 6 DipServer.dll functions, 48 dmcr.exe functions for DipServer"
+            272,
+            "210 dmcr.exe functions, 8 more in Fight Back, 6 DipServer.dll functions, 48 dmcr.exe functions for DipServer"
         );
     }
 }

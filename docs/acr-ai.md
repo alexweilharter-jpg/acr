@@ -7,11 +7,12 @@ Not in the original game; both only touch random maps.
 The original saves its random maps with the `TOP1`/`TOPW` tables it computed; ACR's
 generator writes none. Without land areas `aiplace::search` finds no building site and the
 AI DLLs' area functions (`CreateFarmList`, `GetTopZone`, `GetNZones`, ...) see an empty
-map, so the computer players never grew past their town centre. `MapGrid::add_missing_areas`
+map, so the computer players never grew past their town centre. `World::add_missing_areas`
 builds tables of the same shape (64 px cells, areas cut from 13 × 13-cell blocks, links
 between touching areas with the centre distance, all-pairs next hop and distance) from the
-lock maps; the game puts them in the world and in the map the scripts read. The algorithm
-is ACR's own.
+lock maps, and looks for the islands and coast places again, which are numbered by them (else no
+computer player ever lands anywhere); the game puts them in the world and in the map the scripts
+read. The algorithm is ACR's own.
 
 The block side is 13, not 14: the tower search (`SearchTowerPlace`, Fight Back 0x44118a)
 skips the city's own area (its distance is 0xFFFF) and takes an area only while its

@@ -77,7 +77,7 @@ fn off_by_default_the_fight_is_the_original_one() {
     // friendly-fire look, #194).
     // Update it when the original rules change or the hashed player state gains a field
     // (#437), never for the optional rule.
-    assert_eq!(w.state_hash(), 0x4289_426b_25f7_1e80);
+    assert_eq!(w.state_hash(), 0x7418_bc18_8bc6_901e);
     assert!(w.units.iter().all(|u| u.body == Default::default()));
     assert!(w.hits.iter().all(|h| h.region.is_none()));
 }

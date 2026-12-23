@@ -112,6 +112,9 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     // A random map name (`RN1 <seed> <menu> <nations> <options>`) is generated, not read.
     let m3d = match acr_mapgen::Settings::from_name(&files.map).filter(|_| files.map.starts_with("RN")) {
         Some(s) if !vfs.contains(&files.map) => {
+            // The AIs learn the landscape's land type like in the game.
+            let res = vfs.read("Terrain\\Res.dat").ok().and_then(|b| acr_mapgen::ResDat::parse(&b));
+            land = land.or(res.map(|r| r.land_type(usize::from(s.landscape))));
             acr_mapgen::generate(&s, &mut |p: &str| vfs.read(p).ok()).map_err(|e| format!("{e:?}"))?.map
         }
         _ => M3dMap::parse(&vfs.read(&files.map)?)?,
@@ -120,7 +123,7 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     let mut m3d = m3d;
     if m3d.land_areas.is_none() && files.map.starts_with("RN") {
         // Generated random maps get their areas like in the game (map and scripts).
-        let (land, water) = std::sync::Arc::make_mut(&mut world.map).add_missing_areas();
+        let (land, water) = world.add_missing_areas();
         (m3d.land_areas, m3d.water_areas) = (land, m3d.water_areas.take().or(water));
     }
     if !report.unknown_types.is_empty() {
@@ -178,6 +181,9 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         for n in 1..7u8 {
             if let Some(path) = scripts.ai_dll_for(&world, n, &nations) {
                 wanted.push((n, path));
+            } else if files.map.starts_with("RN") {
+                // Without peasants (the sea map) only its fleet plays, as in the game.
+                world.ai[usize::from(n)] = true;
             }
         }
     }
@@ -198,6 +204,8 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     let mut slowest: Vec<(std::time::Duration, u64, String)> = Vec::new();
     acr_sim::prof::enable(true);
     let mut over_frame = 0u32;
+    let mut thousand = std::time::Duration::ZERO;
+    let mut standstill = Standstill::default();
     for _ in 0..ticks {
         let tick_start = Instant::now();
         let requests = scripts.ai_requests();
@@ -213,6 +221,7 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         let tick = world.tick.0;
         let took = tick_start.elapsed();
         over_frame += u32::from(took.as_millis() >= 16);
+        thousand += took;
         // Where the time went: the scopes of `acr_sim::prof` from 2 ms on.
         let mut scopes = Vec::new();
         acr_sim::prof::drain_frame(|name, nanos, _| scopes.push((nanos, name)));
@@ -247,8 +256,14 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
                 dip_follow(&mut scripts, &mut world);
             }
         }
+        if units && tick % 100 == 0 {
+            standstill.look(&world);
+        }
         if tick % 1000 == 0 {
             print_counts(&format!("tick {tick}"), &world);
+            let slots = world.units.len();
+            println!("  {:.2} ms per tick, {slots} objects ever", thousand.as_secs_f64());
+            thousand = std::time::Duration::ZERO;
             println!("  state {:016x}", world.state_hash());
             print_reserved(&world);
             if teams != [0; 8] {
@@ -256,6 +271,8 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
             }
             if units {
                 print_jobs(&world);
+                print_ships(&world);
+                standstill.print();
             }
         }
         if ended {
@@ -440,11 +457,38 @@ fn print_reserved(world: &acr_sim::World) {
     println!("  reserved cells: {orphaned} without a unit, {missing} missing");
 }
 
+/// The computer players' ships: fleets as `ships@area` (`*`: fighting, `~`: under way) and
+/// landings as `passengers/phase`.
+fn print_ships(world: &World) {
+    use acr_sim::formation::BOrder;
+    for p in 0..8u8 {
+        let brigades = || world.brigades.iter().filter(move |b| b.alive && b.owner == p);
+        let orders = brigades().filter_map(|b| match b.orders.last()? {
+            BOrder::Fleet(f) => {
+                let state = match (f.target, &f.leg) {
+                    (Some(_), _) => "*",
+                    (None, Some(_)) => "~",
+                    _ => "",
+                };
+                Some(format!("{}@{}{state}", b.members.len(), f.area))
+            }
+            BOrder::Diversion(d) => Some(format!("landing {}/{}", d.units.len(), d.phase)),
+            _ => None,
+        });
+        let list: Vec<String> = orders.collect();
+        if !list.is_empty() {
+            println!("  P{p} ships: {}", list.join(", "));
+        }
+    }
+}
+
 /// Units with orders to attack an ally (`--teams`, every 1000 ticks), by nation.
 fn print_friendly_fire(world: &World) {
     use acr_sim::world::Order;
     let mut attackers = [0; 8];
-    for u in world.living().filter(|u| u.owner != 7) {
+    // Priests and shamans have an attack order on the friend they heal.
+    let fighters = world.living().filter(|u| u.owner != 7 && world.catalog.get(u.kind).role.healer.is_none());
+    for u in fighters {
         let ally = |o: &Order| match o {
             Order::Attack { target, .. } => world.unit(*target).is_some_and(|t| t.owner != u.owner && !u.hostile(t)),
             _ => false,
@@ -456,6 +500,11 @@ fn print_friendly_fire(world: &World) {
 
 /// What each player's peasants are doing (`--units`, every 1000 ticks).
 fn print_jobs(world: &World) {
+    for (p, pl) in world.players.iter().enumerate() {
+        if world.living().any(|u| usize::from(u.owner) == p && !u.building) {
+            println!("    P{p} resources {:?}", pl.resources);
+        }
+    }
     use acr_sim::world::Order;
     for p in 0..7u8 {
         let mut jobs: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
@@ -477,6 +526,54 @@ fn print_jobs(world: &World) {
             let parts: Vec<String> = jobs.iter().map(|(j, n)| format!("{j} {n}")).collect();
             println!("    P{p} peasants: {}", parts.join(", "));
         }
+        // Unfinished buildings: stage, life and the peasants working on them.
+        let mut sites: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+        for u in world.living().filter(|u| u.building && u.owner == p && u.stage < world.max_stage(u)) {
+            let busy = world
+                .living()
+                .filter(|b| b.orders.iter().any(|o| matches!(o, Order::Build { target, .. } if *target == u.id)));
+            let site = format!("{}/{} ({} builders)", u.stage, world.max_stage(u), busy.count());
+            sites.entry(world.catalog.get(u.kind).id.clone()).or_default().push(site);
+        }
+        for (id, s) in &sites {
+            println!("    P{p} building {id}: {}", s.join(", "));
+        }
+    }
+}
+
+/// Units that are sent somewhere but stay where they are (`--units`): every 100 ticks those
+/// whose running order is a move and that got less than 32 px further since the last look.
+#[derive(Default)]
+struct Standstill {
+    at: Vec<acr_sim::Pos>,
+    moving: [u32; 8],
+    stuck: [u32; 8],
+}
+
+impl Standstill {
+    fn look(&mut self, world: &World) {
+        use acr_sim::world::Order;
+        for (u, last) in world.units.iter().zip(&self.at) {
+            let sent = matches!(u.orders.last(), Some(Order::SendTo { .. } | Order::SmartSendTo { .. }));
+            if !sent || !u.active() || u.building {
+                continue;
+            }
+            let p = usize::from(u.owner & 7);
+            self.moving[p] += 1;
+            let (dx, dy) = (u.pos.x - last.x, u.pos.y - last.y);
+            self.stuck[p] += u32::from(dx.abs().max(dy.abs()) < 32 << 4);
+        }
+        self.at = world.units.iter().map(|u| u.pos).collect();
+    }
+
+    /// Prints the looks since the last call and starts over.
+    fn print(&mut self) {
+        let parts: Vec<_> = (0..8)
+            .filter(|&p| self.moving[p] > 0)
+            .map(|p| format!("P{p} {} of {}", self.stuck[p], self.moving[p]))
+            .collect();
+        println!("  sent but not getting on (looks of 100 ticks): {}", parts.join(", "));
+        (self.moving, self.stuck) = ([0; 8], [0; 8]);
     }
 }
 

@@ -316,6 +316,9 @@ pub struct Unit {
     pub no_ff_avoid: bool,
     /// OB+0x2a bit2: melee only (for `ARMATTACK` units).
     pub melee_only: bool,
+    /// `AutoKill` (OB+0x2a bit5): destroyed instead of captured; the AIs set it on their
+    /// buildings from difficulty 1 on.
+    pub auto_kill: bool,
     /// AI guard (OB+0xf2 bit2, `SetAI_Guard`): never searches targets and is not found by
     /// others' searches unless it attacks; a guarded building kills units that try to take it.
     pub guard: bool,
@@ -659,6 +662,9 @@ pub struct World {
     /// Coast places, islands and the computer players' landing setup (derived from the map
     /// and refreshed every tick; not hashed, the landings' orders are in `brigades`).
     pub desant: crate::desant::Desant,
+    /// What each computer player knows of the enemies at sea (refreshed from the units; not
+    /// hashed, the fleets' orders are in `brigades`).
+    pub fleets: [crate::fleet::Watch; PLAYERS],
     /// The peace time at the start of the game ([`crate::peace`]).
     pub peace: crate::peace::Peace,
     /// The other game options of the map's `CAEP` (0x6e45c8..0x6e45ca: digits 1, 2 and 4 of a
@@ -841,6 +847,7 @@ impl World {
             plough_carry: None,
             shot_carry: crate::projectile::Shot { mode: 0, target: None },
             desant: Default::default(),
+            fleets: Default::default(),
             peace: Default::default(),
             game_options: [0; 3],
             armies: Default::default(),
@@ -930,6 +937,17 @@ impl World {
             world.game_options = p.flags;
         }
         (world, report)
+    }
+
+    /// Gives a map without `TOP1`/`TOPW` its areas ([`MapGrid::add_missing_areas`]) and looks for
+    /// the islands and coast places again, which are numbered by them: without that the computer
+    /// players of random maps never knew their island and landed nowhere.
+    pub fn add_missing_areas(&mut self) -> (Option<acr_formats::m3d::Areas>, Option<acr_formats::m3d::Areas>) {
+        let added = Arc::make_mut(&mut self.map).add_missing_areas();
+        if added.0.is_some() {
+            crate::desant::create_cost_places(self);
+        }
+        added
     }
 
     /// Why the editor may not put a tree or stone of `group`/`index` at world pixel
@@ -1114,6 +1132,7 @@ impl World {
             stand_ground: t.role.auto_stand_ground,
             no_ff_avoid: false,
             melee_only: false,
+            auto_kill: false,
             guard: false,
             switched_off: false,
             no_sowing: false,
@@ -1255,6 +1274,7 @@ impl World {
         crate::mortar::tick(self);
         crate::peace::tick(self);
         crate::desant::tick(self);
+        crate::fleet::tick(self);
         {
             crate::prof_scope!("sim.city");
             crate::economy::city_tick(self);

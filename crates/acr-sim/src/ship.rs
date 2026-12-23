@@ -670,7 +670,7 @@ pub fn clear_birth_place(w: &mut World, px: i32, py: i32) {
                             && (pass == 1 || !w.occupancy.check_bar(bx, by, 16, 16))
                         {
                             let (ux, uy) = w.units[k].pos.pixels();
-                            let areas = map.water_areas.as_ref();
+                            let areas = crate::motion::Routes::of(&map, w.catalog.get(w.units[k].kind));
                             crate::motion::smart_send_to(&mut w.units[k], areas, ux + ddx, uy + ddy, 0, 0, 0x80);
                             sent = true;
                             break;
@@ -853,6 +853,19 @@ pub fn walk_frames(t: &ObjectType) -> i32 {
     anim_frames(t, AnimKind::MotionL).unwrap_or(1)
 }
 
+/// How near a computer player's ship goes before it shoots: the far distance of `AISHIP B`
+/// (0x521dc9 in Fight Back 1.50), 300 px for the boats `ShpLodka` whose muskets reach 1400.
+pub fn ai_reach(w: &World, i: usize) -> i32 {
+    let u = &w.units[i];
+    let t = w.catalog.get(u.kind);
+    match t.role.bombard {
+        Some((_, far)) if far != 0 && t.medium == crate::catalog::Medium::Water && w.ai[usize::from(u.owner) & 7] => {
+            far
+        }
+        _ => i32::MAX,
+    }
+}
+
 /// `WaterAttackLink` (0x520ef8), for ships with guns (`MULTIWEAPON`): with the target in the
 /// range of the last index whose detection range holds it, the ship turns the nearer
 /// broadside towards it (2 per tick) and, within 8 of it, fires a random gun once its reload
@@ -889,7 +902,8 @@ pub fn water_attack_link(w: &mut World, i: usize, target: EntityId, prio: u8) {
     };
     let a = &adv.attacks[am];
     let e_pos = e.pos;
-    if a.radius.0 <= dst && dst <= a.radius.1 {
+    let far = ai_reach(w, i);
+    if a.radius.0 <= dst && dst <= a.radius.1.min(far) {
         let u = &mut w.units[i];
         u.path.clear();
         let endir = get_dir(e_pos.x - u.pos.x, e_pos.y - u.pos.y);
@@ -952,7 +966,7 @@ pub fn water_attack_link(w: &mut World, i: usize, target: EntityId, prio: u8) {
         {
             *n = n.wrapping_sub(1);
         }
-    } else if dst > t.attacks[am].radius.1 {
+    } else if dst > t.attacks[am].radius.1.min(far) {
         let u = &w.units[i];
         // A counted attack does not sail after its target (0x521f34).
         if times > 0 || u.stand_ground {

@@ -2,7 +2,7 @@
 
 use acr_script::runtime::Result;
 
-use super::{Api, ApiFn, Call, Status};
+use super::{Api, ApiFn, Call, Caller, Status};
 use crate::guest;
 
 pub const FUNCTIONS: &[ApiFn] = &[
@@ -52,18 +52,21 @@ pub fn order_type(u: &acr_sim::Unit) -> u32 {
     }
 }
 
-/// `OneObject* GetOBJ(int index)`: the guest mirror of the object, NULL for an empty slot.
-/// Dead units stay visible (with `Sdoxlo` set) like dying units in the original.
+/// `OneObject* GetOBJ(int index)`: the guest mirror of the object, NULL for a slot that was
+/// never used. Dead units stay visible (with `Sdoxlo` set) like dying units in the original, and
+/// so do removed ones, as a dead object of another serial: the original gives a free slot to
+/// the next object created (FB 0x51bee0), and the AIs count on it (see [`guest::write_mirror`]).
 fn get_obj(api: &mut Api, c: &mut Call) -> Result<u32> {
     let i = c.i32(0)?;
     if !(0..0xFFFF).contains(&i) {
         return Ok(0);
     }
-    let Some(u) = api.object(i as u16) else { return Ok(0) };
-    let id = u.id;
-    let p = guest::write_mirror(c.raw.mem, api.st, api.world, id)?;
-    api.st.mirrors.entry(api.vm).or_default().insert(i as u16);
-    Ok(p)
+    let Some(id) = api.world.units.get(i as usize).map(|u| u.id) else { return Ok(0) };
+    // Handed out before: what the AI wrote into the object since then counts.
+    if matches!(api.caller, Caller::Ai(_)) && !api.st.mirrors.insert(i as u16) {
+        guest::read_back(c.raw.mem, api.world, i as u16)?;
+    }
+    guest::write_mirror(c.raw.mem, api.st, api.world, id)
 }
 
 /// The living unit behind a `word index` argument.

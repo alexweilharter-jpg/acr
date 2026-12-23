@@ -88,7 +88,7 @@ pub(crate) fn run(settings: &Settings, source: &mut dyn Source) -> Result<Genera
         return Err(Error::Setting("size"));
     }
     let style = res.styles.get(settings.landscape as usize).ok_or(Error::Setting("landscape"))?;
-    let (players, msp) = style.1.get(settings.shape as usize).cloned().ok_or(Error::Setting("players"))?;
+    let (players, msp) = style.maps.get(settings.shape as usize).cloned().ok_or(Error::Setting("players"))?;
     let minerals = res.minerals.get(settings.minerals as usize).map_or([1, 1, 1], |m| m.1);
     let resources = res.resources.get(settings.resources as usize).map_or([0; 8], |r| r.1);
     // The start unit (peasant) of every slot's nation (0x456F46).

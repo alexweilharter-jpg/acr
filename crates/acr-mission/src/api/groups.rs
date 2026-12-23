@@ -83,6 +83,15 @@ impl Api<'_> {
         Ok((h.magic == magic::GROUP && usize::from(h.index) < self.st.groups.len()).then_some(usize::from(h.index)))
     }
 
+    /// Whether the handle at `addr` is that of a group without members.
+    pub(super) fn empty_group(&self, mem: &acr_script::memory::Memory, addr: u32) -> bool {
+        // Index, serial and magic.
+        mem.read_u64(addr).is_ok_and(|v| {
+            (v >> 32) as u32 == magic::GROUP
+                && self.st.groups.get(usize::from(v as u16)).is_some_and(|g| g.members.is_empty())
+        })
+    }
+
     /// The unit in a slot if its serial matches (any state).
     fn by_serial(&self, m: Member) -> Option<&acr_sim::Unit> {
         let u = self.object(m.id)?;
@@ -466,6 +475,7 @@ fn clean_group(api: &mut Api, c: &mut Call) -> Result<u32> {
     let Some(g) = api.group(c, 0)? else { return Ok(0) };
     // In place: the AI DLLs call this thousands of times a tick, mostly on empty groups.
     if api.st.groups[g].members.is_empty() {
+        super::zone_scan::skip(api, c)?;
         return Ok(0);
     }
     let mut members = std::mem::take(&mut api.st.groups[g].members);

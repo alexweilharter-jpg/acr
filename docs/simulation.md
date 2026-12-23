@@ -190,6 +190,18 @@ used by the editor's inputs (docs/controls.md "Editor").
 `TOP1` areas (64 px cells) come with precomputed next-hop and distance matrices; nothing is
 searched at run time. A player move uses `SmartSendTo` (0x52bc95) with link 0x52b84a:
 
+- **Short ways** (Fight Back 0x532030: `cmp eax, 23h` at 0x5320be): a target less than 35
+  cells of 64 px away (`GetTopDist` 0x43d088 between the cells of the target and the unit,
+  measured over the land areas for ships too) is not routed at all; the unit gets a plain
+  `SendTo` to the target plus its offset (`NewMonsterSendTo` 0x51d12b), and the fine level finds
+  the way. 1.46 routes every move; ACR follows Fight Back for all games. Crowds then no longer
+  squeeze through the same area centres: in six random-map games of 9000 ticks the share of
+  marching units that did not get on fell from 2.0 % to 0.7..1.0 %.
+- `GetTopDist` is the straight distance within an area and between neighbours, otherwise the way
+  over the centres of the first areas from both ends, 0xFFFF without a way. A cell without an
+  area counts as the first of its 8 neighbours that has one; for the second cell the original
+  looks around the *first* one (0x43d141), which is kept (`AreaGraph::top_dist`, also behind the
+  script functions and the AI's building placement; `tests/routes.rs`).
 - If the straight line to the target stays inside areas (`TopLineClear` 0x52c3ff), the unit
   walks directly.
 - Otherwise the next area is `next[cur][dst]`. Up to 3 further areas are skipped while a
@@ -490,6 +502,54 @@ it (2 per tick) and, within 8, fires a random gun (`MULTIWEAPON` offsets rotated
 heading, height `z`); `ZALP n` shots make one volley before the reload. Out of range it sails
 closer unless it stands ground.
 
+**Canoes** (`NEWSHEEPS`, Fight Back): a canoe that attacks keeps sailing towards its target until
+that is in range (0x521e25; the link only looks again at the end of the 32 frames of its
+paddling) and stops there (0x5259c0). It never plays a change of stance: `#PSTAND` shows at
+once, so the stance it wants decides which attack it can start (0x525c50). A computer player's
+ship with `AISHIP B near far` shoots only from `far` px on (0x521dc9, `ship::ai_reach`): 300 px
+for the boats `ShpLodka`, whose muskets reach 1400.
+
+#### Fleets of the computer players
+
+`fleet.rs`; Brigade.cpp, addresses of Fight Back 1.50. Every ship of a computer player that is
+neither a transport nor a fishing boat gets a brigade with the fleet order when it is built
+(`RegisterNewUnit` 0x42e55e, 0x42e99a; only with `SetAIProperty` bit 1, 0x42e9b3) or found
+without one (`EnumUnits` 0x42f16a). The order's link (0x42341e) runs once per city tick, not in
+peace time:
+
+- **What a nation knows** (every 256 ticks, `Watch`): the force of the enemy ships (0x42bb87:
+  `LINKOR` 12, `FREGAT`/`GALERA`/`SHEBEKA` 5, `IAXTA` 2, a transport with more than 10 aboard 10;
+  at most 128 ships, 0x42bc16), their sum per water area and its neighbours (the *danger*), their
+  clusters (closer than 1000 px, at most 64, 0x42c000), and the water areas within 4 cells of
+  256 px of an enemy tower or of more than 8 enemies on land (a gun counts 8, 0x42b466).
+- **Fighting** (0x421926): the nearest enemy ship within reach of the fleet's centre is attacked by
+  all (priority 0x90, in front of their orders) until it is gone. Without one, the ships with
+  `AISHIP B` shell the nearest enemy tower, or with 1 chance in 4 any building, 10 shots at a
+  time (0x4215fe).
+- **Size:** galleys sail apart from the others. A fleet holds at most 3, 6 or 12 ships while the
+  enemies' force is up to 15, 25 or 40, else 100 (galleys always); the rest forms a new fleet
+  (0x423550). Fleets of one kind less than 24 area cells apart join if they fit.
+- **Goal** (0x42398c): the nearest cluster whose way is safe (half the worst danger on the way, at
+  most 30 counted, below the fleet's own force) or shorter than 20 cells; against a small group
+  only the nearest fleet goes. Otherwise a fleet at least as large to join (0x42383f). Galleys
+  then attack the nearest enemy mine in range, four and more also towers (0x420bdf). Otherwise
+  the nearest enemy coast (0x423be6), or one of three random areas it is the nearest fleet to
+  (0x423da0, one `rando()` each).
+- **Under way** (0x42268e): one leg per water area, in ranks across the way, 384 px apart, sorted
+  so that no ways cross; places on land or cut off from the middle are left out. A leg ends when
+  all ships are within 150 px of their places, or 350 ticks after the first one is (0x421dbb).
+
+Deviations, each where the original is wrong: the coasts are looked up by water area (0x42b466
+mixes them up with the land areas); only an enemy's buildings are attacked (the original shells
+those of nation 0, 0x4217e7, and galleys attack any mine, 0x420bdf); a ship nobody of the fleet
+can attack does not hold it. Not reproduced: against ships galleys always use attack index 1
+(order+0x15, 0x5274a3). Tests: `tests/fleet.rs`.
+
+**Which port builds what** (`ProduceByAI` 0x420b0a; `desant::choose_ports` 0x420743, every 1024
+ticks): the port farthest from the middle of nation 0's island builds only fishing boats, all
+others only warships, one in every idle port. ACR takes the first other nation with an island
+where there is no nation 0. Ferries come from the port the project was made for.
+
 **Ports** (`PORT`): `FindPortPlace` (0x532cdb) puts the water point at the nearest free
 21 × 21 water box on the square rings 5..44 around the port. A ship is only started with a
 free 15 × 15 box there; otherwise idle ships nearby are sent 300..700 px away
@@ -713,7 +773,11 @@ Implemented in `combat.rs`, recovered from `SearchVictim` (0x52622b), `AttackObj
     490 px) this was the whole cause: the search ran as scheduled, the crawler lay in its
     square and passed every other test, and only the reach test dropped him. With the rule
     off he is taken like any other enemy, as in the original.
-- **`AttackObj`** refuses a target the unit cannot hurt, or an order with priority below the
+  - Besides those it can hurt, a man on land (not a `CAPTURE` type) also takes an enemy's
+    `CAPTURE` object that nobody defends (`SearchEnemyInCell` 0x525ac1 mode 2; Fight Back
+    0x52bed8, mode chosen at 0x52d522..0x52d5cb): soldiers walk to empty mines and take them
+    by themselves. `tests/healing.rs`.
+- **`AttackObj`** refuses a target the unit neither can hurt nor could capture now, or an order with priority below the
   current one. Player orders have priority 16, so moving units do not get distracted. With
   priority < 5 the unit only switches to a strictly closer enemy. (The engine compares the
   1/16 px distance with `MinR` in pixels; the quirk is kept.)
@@ -856,6 +920,32 @@ Implemented in `combat.rs`, recovered from `SearchVictim` (0x52622b), `AttackObj
     offsets up to 32 px (0x4e7efb..0x4e8247); the shipped data has no wall types, so this
     is not reproduced.
 
+### Healing
+
+Priests (`PRIEST`, NM+0x172b bit 4: `SpnSha`, `RusSha`) and shamans (`SHAMAN`, bit 5: the seven
+Indian ones) heal with their attacks (`Healer` in `catalog.rs`; addresses of Fight Back 1.50):
+
+- **Target:** a priest's attack order takes only friends (also allies) with less than full life, a
+  shaman's those and enemies (`AttackObj` 0x520b5e, 0x521136..0x521257, `CheckAttAbility`
+  0x4ec2b0).
+- **Search:** priests always look for the nearest wounded friend, whatever `NoSearchVictim` would
+  say to a soldier: `AllowAttack` skips them (0x4e5aad, 0x4e5c7e). A shaman does so in one search
+  of eight (`rando() < 0x1000`, one more random number per search) and looks for enemies in the
+  others (0x52d522..0x52d5cb). The radius is `SEARCH_ENEMY_RADIUS`, 1500 px for priests and
+  400..900 for shamans.
+- **The blow** (0x524c73..0x524d4b) adds the damage of the *first* attack to the friend's life,
+  capped at the full life; reaching it also puts out the fire on him. At a friend in full health
+  the order ends. No blood, no answer, no experience. The upgrades `DAMAGE WEAPONKIND MEDIK`
+  change the second attack and so heal nothing more (original bug, kept).
+- **Shamans against enemies** always use the first attack, hand to hand (0x522230); the second,
+  with its range of 300 px, only heals.
+- **Interface:** priests add nothing to the attacks of a selection (0x4c3d0f), so with priests
+  alone a right click on an enemy sends them there, as one on an ally does for everybody.
+- Deviation: in the original a priest whose running order gets an enemy as its new target heals
+  the enemy (the link does not look at the masks again); here the order ends.
+
+Tests: `tests/healing.rs`.
+
 ### Capture
 
 Objects that can be captured (`CAPTURE`, NM+0x172a bit1: the European peasants, the Dutch
@@ -875,6 +965,14 @@ change sides when an enemy is near and no friend (`capture.rs`):
   each cell where a friend is present defends, at any distance. An AI's artillery piece
   blows itself up when outnumbered (1 defender and at least 1 capturer; 2 and more than 3;
   3 and more than 7; 4 and more than 10).
+- **On the way out** (Fight Back 0x52f21c): a unit still walking without collision (out of a
+  building, or over the water from a transport) dies instead of changing sides.
+- **`AutoKill`** (OB+0x2a bit 5, `Unit::auto_kill`; Fight Back 0x52f235): the object is destroyed
+  first (`DestructBuilding`). A finished house survives that burning, with 1999 life, and burns
+  down in the new owner's hands unless he repairs it; a building site or unit is lost. The AI
+  DLLs set it on their buildings from difficulty 1 on. A unit that takes an empty building by its
+  door sets it on fire too (0x617f8e). Scripts can set it with `SelAutoKill` (Fight Back
+  0x565364).
 - **Change of sides** (0x528d96..0x5294ad), undefended: a peasant captured by an AI dies
   instead if its own nation plays at difficulty 3 or more (`DestructBuilding`). Otherwise a
   `USAGE PEASANT` loses its orders, the object leaves its formation, takes the new nation
@@ -890,11 +988,9 @@ change sides when an enemy is near and no friend (`capture.rs`):
   spared, no defender in the 7 × 7 cells); otherwise the attack just ends.
 - Not reproduced: the score (`VES·5` from the old to the new owner: the interface's
   statistics follow the owner), the hints and alarms of the local player, the nation's
-  per-type counters (0x11041bd), OB+0x21/+0x22 and the `Zombi` bit, a unit walking into a
-  building (OB+0x29 bit 1) that dies instead, `AutoKill` and wall objects (destroyed first),
-  the territory checks (0x45f65c, only with territories), and the search rules that make
-  units go after undefended `CAPTURE` units they cannot hurt (0x525ac1 mode 2, `AttackObj`
-  0x51ab51). The interface does not offer the capture rule.
+  per-type counters (0x11041bd), OB+0x21/+0x22 and the `Zombi` bit, wall objects (destroyed
+  first) and the territory checks (0x45f65c, only with territories). The interface does not
+  offer the capture rule.
 
 ### Friend and foe
 
@@ -935,7 +1031,7 @@ The states (`Unit` fields; `states.rs`):
 
 | state | field | effect |
 |---|---|---|
-| hold fire | `NoSearchVictim` (OB+0x25 bit1) | no `SearchVictim`; attacks below 0x80 have no effect |
+| hold fire | `NoSearchVictim` (OB+0x25 bit1) | no `SearchVictim`; attacks below 0x80 have no effect; priests never get it from `AllowAttack` (see Healing) |
 | stand ground | OB+0x25 bit4 | `AttackObjLink` drops a target out of range (0x5204aa) instead of chasing it; group moves (0x4ac20d) end it; a formation member switches its formation with its bonuses (`MakeStandGroundTemp` 0x4dfe94, see Formations); on a `#KARE` formation every member then clears its orders and turns away from the members' mean position |
 | melee only | OB+0x2a bit2 | only attack index 0, except against buildings (0x51bdc6); only `ARMATTACK` types |
 | no FF avoidance | OB+0x2a bit1 | `FRIENDLYFIRE` units shoot through friends |
@@ -2052,8 +2148,7 @@ Implemented in `economy.rs`. The sources are `City::Census` (0x42e658), the upke
   walk along the further `CONCENTRATOR` points into the building (OB+0x29 bit 1, also for
   friends' buildings) and the way back to the first point when the building is lost on the
   way, the storm flag (OB+0xf2 bit 1, no reader found), throwing out a unit of a friend's
-  overfull building (0x5f518b), the transport test (0x54d6a2), `AutoKill` and the territory
-  checks.
+  overfull building (0x5f518b), the transport test (0x54d6a2) and the territory checks.
 
 ## Fog of war
 
@@ -2386,7 +2481,7 @@ battle map, which has nothing but ships, ships are what counts (`Rule::Sea`).
     forever). `GotoFinePosition` is not called.
 - **Combat:**
   - Not reproduced: `BackSteps` when an enemy is too close; the territory checks; the AI's
-    random-cell search (`Zombi` units) and its artillery pickers; healers. `PredictShot`
+    random-cell search (`Zombi` units) and its artillery pickers. `PredictShot`
     looks into the 128 px cells as the ball's trace does (the engine skips the last row and
     column of its cell grid); the hints of a blocked shot are not shown.
   - Ships: `MoveObject` and docking use the order's cell centre rather than the clicked

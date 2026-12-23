@@ -13,6 +13,8 @@ use acr_formats::defs::SpriteResources;
 use acr_formats::m3d::{Areas, Grid, M3dMap, Sprite, SpriteGroup};
 use acr_formats::sprite_list::SpriteList;
 
+use crate::trig::norma;
+
 /// Side of a passability cell in world pixels.
 pub const LOCK_CELL: i32 = 16;
 /// Side of a pathfinding-area cell in world pixels.
@@ -409,6 +411,41 @@ impl AreaGraph {
             return 0xFFFF;
         }
         self.next.get(f * self.count + t).copied().unwrap_or(0xFFFF)
+    }
+
+    /// `GetTopDist` (0x43c7d8; 0x43d088 in Fight Back 1.50) between two 64 px cells, in cells:
+    /// the straight distance within an area and between neighbours, else over the centres of the
+    /// first areas on the way from both ends; 0xFFFF without a way. A cell without an area counts
+    /// as one of its 8 neighbours. For the second cell Fight Back looks at the neighbours of the
+    /// first one (0x43d141, an original bug).
+    pub fn top_dist(&self, (x1, y1): (i32, i32), (x2, y2): (i32, i32)) -> i32 {
+        const RARR: [(i32, i32); 8] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
+        let find = |x: i32, y: i32| {
+            let near = || RARR.iter().map(|(dx, dy)| self.area_at(x1 + dx, y1 + dy)).find(|&a| a != 0xFFFF);
+            Some(self.area_at(x, y)).filter(|&a| a != 0xFFFF).or_else(near).filter(|&a| a < 0xFFFE)
+        };
+        let direct = norma(x1 - x2, y1 - y2);
+        let (Some(a1), Some(a2)) = (find(x1, y1), find(x2, y2)) else { return 0xFFFF };
+        if a1 == a2 {
+            return direct;
+        }
+        let (n1, n2) = (self.next_hop(a1, a2), self.next_hop(a2, a1));
+        if n1 == 0xFFFF {
+            return 0xFFFF;
+        }
+        if n1 == a2 {
+            return direct;
+        }
+        if n2 == 0xFFFF {
+            return 0xFFFF;
+        }
+        if n2 == a1 {
+            return direct;
+        }
+        let (c1, c2) = (self.centers[usize::from(n1)], self.centers[usize::from(n2)]);
+        let ends = norma(x1 - c1.0, y1 - c1.1) + norma(x2 - c2.0, y2 - c2.1);
+        let between = || self.dist.get(usize::from(n1) * self.count + usize::from(n2)).copied().unwrap_or(0xFFFF);
+        if n1 == n2 { ends } else { ends + i32::from(between()) }
     }
 }
 

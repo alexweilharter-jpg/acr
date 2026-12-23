@@ -84,3 +84,40 @@ fn leave_with_a_type_lets_one_unit_of_it_out() {
     assert_eq!(left, [2, 1, 1], "one soldier per command, then none of the type is left");
     assert_eq!(w.units[b.0 as usize].inside, vec![o], "the other type stayed");
 }
+
+/// `CreateOrder` (0x525752; 0x52bb5a in Fight Back 1.50) gives no order to a unit that is still on its way
+/// out of a building; the same command works as soon as it stands outside.
+#[test]
+fn a_unit_on_its_way_out_takes_no_orders() {
+    let mut c = Catalog::new();
+    let sol = c.add(ObjectType::from_def("Sol(EN)", &UnitDef::parse(SOLDIER.as_bytes())));
+    let hou = c.add(ObjectType::from_def("Hou(EN)", &UnitDef::parse(HOUSE.as_bytes())));
+    let mut w = World::new(Arc::new(MapGrid::open(1)), Arc::new(c), Arc::new(Formations::default()));
+    let b = w.spawn(hou, 0, Pos::from_pixels(2048, 2048), 0);
+    let u = w.spawn(sol, 0, Pos::from_pixels(2100, 2300), 0);
+    w.step(&[Command::Enter { player: 0, units: vec![u], building: b }]);
+    for _ in 0..400 {
+        w.step(&[]);
+    }
+    w.step(&[Command::Leave { player: 0, building: b, kind: None }]);
+    let id = u.0 as usize;
+    let mut tries = 0;
+    for _ in 0..200 {
+        if w.units[id].unlimited && w.units[id].inside_of.is_none() {
+            let before = w.units[id].orders.len();
+            w.step(&[Command::Enter { player: 0, units: vec![u], building: b }]);
+            tries += 1;
+            assert!(w.units[id].orders.len() <= before, "an order while leaving");
+        } else {
+            w.step(&[]);
+        }
+    }
+    assert!(tries > 0, "the unit was never seen on its way out");
+    assert!(!w.units[id].unlimited);
+    assert_eq!(w.units[id].inside_of, None, "the commands on the way out did nothing");
+    w.step(&[Command::Enter { player: 0, units: vec![u], building: b }]);
+    for _ in 0..400 {
+        w.step(&[]);
+    }
+    assert_eq!(w.units[id].inside_of, Some(b));
+}

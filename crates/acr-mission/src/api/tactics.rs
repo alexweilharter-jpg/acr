@@ -72,44 +72,9 @@ fn dist(api: &Api, a: u16, b: u16) -> u16 {
     api.st.topo.as_ref().and_then(|t| t.distance.get(usize::from(a) * n + usize::from(b))).copied().unwrap_or(0xFFFF)
 }
 
-/// `TopDist` (0x43c7d8) between two area-grid cells.
+/// `TopDist` (0x43c7d8) between two area-grid cells ([`acr_sim::map::AreaGraph::top_dist`]).
 pub fn top_dist(api: &Api, x1: i32, y1: i32, x2: i32, y2: i32) -> i32 {
-    const OFF: [(i32, i32); 8] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
-    let find = |x: i32, y: i32| {
-        let a = zone_at(api, x, y);
-        if a != 0xFFFF {
-            return a;
-        }
-        OFF.iter().map(|(dx, dy)| zone_at(api, x + dx, y + dy)).find(|&a| a != 0xFFFF).unwrap_or(0xFFFF)
-    };
-    let (a1, a2) = (find(x1, y1), find(x2, y2));
-    if a1 >= 0xFFFE || a2 >= 0xFFFE {
-        return 0xFFFF;
-    }
-    let direct = norma(x1 - x2, y1 - y2);
-    if a1 == a2 {
-        return direct;
-    }
-    let n1 = next(api, a1, a2);
-    if n1 == 0xFFFF {
-        return 0xFFFF;
-    }
-    if n1 == a2 {
-        return direct;
-    }
-    let n2 = next(api, a2, a1);
-    if n2 == 0xFFFF {
-        return 0xFFFF;
-    }
-    if n2 == a1 {
-        return direct;
-    }
-    let (c1, c2) = (area_center(api, n1), area_center(api, n2));
-    let mut r = norma(x1 - c1.0, y1 - c1.1) + norma(x2 - c2.0, y2 - c2.1);
-    if n1 != n2 {
-        r += i32::from(dist(api, n1, n2));
-    }
-    r
+    api.world.map.land_areas.as_ref().map_or(0xFFFF, |g| g.top_dist((x1, y1), (x2, y2)))
 }
 
 fn get_n_zones(api: &mut Api, _: &mut Call) -> Result<u32> {
@@ -1341,12 +1306,14 @@ mod tests {
             let mut st = ScriptState::new(ScriptSetup::default(), MissionTexts::default());
             let cells = (0..64 * 64).map(|i| u16::from(i % 64 >= 32)).collect();
             let area = |x, a: u16| Area { x, y: 32, record: Vec::new(), extra: Vec::new(), links: vec![(a, 2048)] };
-            st.topo = Some(Areas {
+            let areas = Areas {
                 areas: vec![area(16, 1), area(48, 0)],
                 next_hop: vec![0, 1, 0, 1],
                 distance: vec![0, 2048, 2048, 0],
                 cells: Grid { width: 64, height: 64, cells },
-            });
+            };
+            Arc::make_mut(&mut world.map).land_areas = Some(acr_sim::map::AreaGraph::from_areas(&areas));
+            st.topo = Some(areas);
             let mut mem = Memory::new();
             mem.map(0x1_0000, 0x1_0000);
             Self { world, st, mem, peasant: kri, caller: Caller::Mission }

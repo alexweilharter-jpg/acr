@@ -397,6 +397,7 @@ pub mod usage {
     pub const TOWER: u8 = 5;
     pub const MINE: u8 = 7;
     pub const FASTHORSE: u8 = 8;
+    pub const LINKOR: u8 = 14;
     pub const FISHER: u8 = 16;
     pub const MORTIRA: u8 = 9;
     pub const PUSHKA: u8 = 10;
@@ -407,6 +408,10 @@ pub mod usage {
     pub const HARDHORCE: u8 = 22;
     pub const PEASANT: u8 = 23;
     pub const HORSE_STRELOK: u8 = 24;
+    pub const FREGAT: u8 = 25;
+    pub const GALERA: u8 = 27;
+    pub const IAXTA: u8 = 28;
+    pub const SHEBEKA: u8 = 30;
     pub const MCANNON: u8 = 33;
 }
 
@@ -454,12 +459,26 @@ pub struct Role {
     pub auto_stand_ground: bool,
     /// `STANDGROUND` (NM+0x172b bit3): the interface offers the stand-ground button.
     pub stand_ground_button: bool,
+    /// `PRIEST` or `SHAMAN` (NM+0x172b bits 4/5).
+    pub healer: Option<Healer>,
     /// Artillery (NM+0x172a bit5, set by `USAGE MORTIRA/PUSHKA/SUPERMORTIRA/MCANNON`).
     pub artillery: bool,
     /// `ARCHER` (NM+0x172b bit7).
     pub archer: bool,
     /// `ARMATTACK` (NM+0x172d bit7): may be switched to melee only.
     pub arm_attack: bool,
+    /// `AISHIP B min max` (Fight Back 1.50: NM+0x1abe bit4, NM+0x1ac1): a computer player's ship
+    /// that bombards buildings, at distances in this range (px).
+    pub bombard: Option<(i32, i32)>,
+}
+
+/// A unit whose attack heals wounded friends (`docs/simulation.md`, "Healing").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Healer {
+    /// Only heals, and never fights.
+    Priest,
+    /// Heals now and then, and fights enemies hand to hand.
+    Shaman,
 }
 
 fn role(def: &UnitDef) -> Role {
@@ -483,9 +502,11 @@ fn role(def: &UnitDef) -> Role {
         auto_no_attack: false,
         auto_stand_ground: false,
         stand_ground_button: false,
+        healer: None,
         artillery: false,
         archer: false,
         arm_attack: false,
+        bombard: None,
     };
     let byte = |c: &acr_formats::defs::Command, i| i32::from(c.int(i).unwrap_or(0) as u8);
     for c in &def.commands {
@@ -525,8 +546,13 @@ fn role(def: &UnitDef) -> Role {
             "AUTO_NO_ATTACK" => r.auto_no_attack = true,
             "AUTO_STAND_GROUND" => r.auto_stand_ground = true,
             "STANDGROUND" => r.stand_ground_button = true,
+            "PRIEST" => r.healer = Some(Healer::Priest),
+            "SHAMAN" => r.healer = r.healer.or(Some(Healer::Shaman)),
             "ARCHER" => r.archer = true,
             "ARMATTACK" => r.arm_attack = true,
+            "AISHIP" if c.word(0) == Some("B") => {
+                r.bombard = Some((c.int(1).unwrap_or(0), c.int(2).unwrap_or(0)));
+            }
             _ => {}
         }
     }

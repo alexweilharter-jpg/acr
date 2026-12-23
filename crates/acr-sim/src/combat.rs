@@ -12,7 +12,7 @@ use acr_formats::defs::nres::weapon_flags::{FIRE, FIRE_SLOW, FORMATION, GARRISON
 use serde::{Deserialize, Serialize};
 
 use crate::body::Injury;
-use crate::catalog::Adv;
+use crate::catalog::{Adv, Healer};
 use crate::fixed::Pos;
 pub use crate::melee::{Strike, StrikeHeight, StrikeKind, Vital};
 use crate::motion::{anim_frames, set_anim, try_to_stand};
@@ -52,6 +52,44 @@ fn min_range(t: &Adv) -> i32 {
 
 fn is_high(w: &World, t: &Adv, i: usize) -> bool {
     w.catalog.weapon_flags(&t.attacks[i].kind) & HIGH != 0
+}
+
+/// Whether an attack order of `u` may name `e` (0x520b5e, 0x4ec2b0 and 0x521136 in Fight Back
+/// 1.50): an enemy; for a healer also a wounded friend, for a priest nothing else.
+pub fn may_target(w: &World, u: &Unit, e: &Unit) -> bool {
+    match w.catalog.get(u.kind).role.healer {
+        None => u.hostile(e),
+        Some(Healer::Shaman) => u.hostile(e) || e.life < e.max_life,
+        Some(Healer::Priest) => !u.hostile(e) && e.life < e.max_life,
+    }
+}
+
+/// Whether a running attack order of `u` on `e` goes on (0x5221f8..0x5222c8 in Fight Back
+/// 1.50): a healer finds out at his next blow that his friend is healed.
+fn keeps_target(w: &World, u: &Unit, e: &Unit) -> bool {
+    match w.catalog.get(u.kind).role.healer {
+        None => u.hostile(e),
+        Some(Healer::Shaman) => true,
+        Some(Healer::Priest) => !u.hostile(e),
+    }
+}
+
+/// The blow of a healer at a friend (0x524c73 in Fight Back 1.50): the damage of his first
+/// attack is added to the friend's life. Restored to full life, he also stops burning. A friend
+/// in full health ends the order (false).
+fn heal(w: &mut World, i: usize, j: usize) -> bool {
+    let amount = w.adv(w.units[i].owner, w.units[i].kind).attacks[0].damage;
+    let e = &mut w.units[j];
+    if e.life >= e.max_life {
+        w.units[i].pop_order();
+        return false;
+    }
+    e.life += amount;
+    if e.life >= e.max_life {
+        e.life = e.max_life;
+        (e.burning, e.fire) = (false, 0);
+    }
+    true
 }
 
 /// `AttackObj` (0x51a930): gives unit `i` an attack order on unit `j`; false if refused.
@@ -112,7 +150,7 @@ pub fn attack_obj_ex(w: &mut World, i: usize, j: usize, prio: u8, placement: Pla
 pub fn attack_obj_times(w: &mut World, i: usize, j: usize, prio: u8, placement: Placement, times: u16) -> bool {
     let (Some(u), Some(e)) = (w.units.get(i), w.units.get(j)) else { return false };
     // A man out of the fight (#262, hit-locations rule) or knocked down attacks nothing.
-    if i == j || !u.active() || !e.active() || !u.hostile(e) || u.body.out_of_fight() || u.body.downed() {
+    if i == j || !u.active() || !e.active() || !may_target(w, u, e) || u.body.out_of_fight() || u.body.downed() {
         return false;
     }
     let mut prio = prio;
@@ -145,8 +183,10 @@ pub fn attack_obj_times(w: &mut World, i: usize, j: usize, prio: u8, placement: 
     let materials = w.catalog.get(e.kind).materials;
     let garrison = shoots_garrison(w, i, j);
     // CheckAttAbility: some index can attack this material, or has a weapon against a
-    // garrison (the attack link's test, 0x51f12e).
-    if !t.attacks.iter().any(|a| a.usable() && (a.mask & materials != 0 || garrison && a.weapon.is_some())) {
+    // garrison (the attack link's test, 0x51f12e). Something it could capture is accepted too:
+    // the link makes it walk there.
+    let fits = t.attacks.iter().any(|a| a.usable() && (a.mask & materials != 0 || garrison && a.weapon.is_some()));
+    if !fits && (u.building || !crate::capture::capturable_now(w, j)) {
         return false;
     }
     // CreateOrder (0x525752) refuses units walking with UnlimitedMotion, except a panicking
@@ -422,10 +462,15 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
         return;
     }
     let catalog = w.catalog.clone();
+    // A canoe keeps sailing towards its target until that is in range (0x521e25 in Fight Back
+    // 1.50): the link looks again only at the end of the 32 frames of its paddling.
+    let afloat = catalog.get(w.units[i].kind).medium == crate::catalog::Medium::Water;
     {
         let u = &mut w.units[i];
         u.prio = prio;
-        u.dest = None;
+        if !afloat {
+            u.dest = None;
+        }
     }
     let point = matches!(aim, Aim::Point(..));
     // NTimes is read once per link (0x51c2dc).
@@ -437,7 +482,7 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
         if hunt(w, i, j) {
             return;
         }
-        let valid = w.units.get(j).is_some_and(|e| e.alive && e.death <= 8 && w.units[i].hostile(e));
+        let valid = w.units.get(j).is_some_and(|e| e.alive && e.death <= 8 && keeps_target(w, &w.units[i], e));
         if !valid {
             w.units[i].pop_order();
             return;
@@ -552,6 +597,12 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
                             shoot(w, i, aim, ns - 1, my_z, en_z, can_set_delay, times);
                             w.shot_carry = outer;
                         }
+                    } else if let Aim::Unit(j) = aim
+                        && !w.units[i].hostile(&w.units[j])
+                    {
+                        if heal(w, i, j) {
+                            count_strike(w, i, times);
+                        }
                     } else if let Aim::Unit(j) = aim {
                         // Hit-locations rule: a loaded musketeer over a man on the ground
                         // shoots him point-blank instead of the bayonet (`docs/melee.md`).
@@ -599,7 +650,11 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
         ok && (a.mask & e_mat != 0 || garrison && a.weapon.is_some())
     };
     let mut chosen = (0..ta.attacks.len()).rev().find(|&k| fits(k));
-    if u.melee_only && !e_bld {
+    // A shaman fights enemies hand to hand; his second attack only heals (0x522230 in Fight
+    // Back 1.50).
+    let shaman = t.role.healer == Some(Healer::Shaman);
+    let fists = shaman && matches!(aim, Aim::Unit(j) if u.hostile(&w.units[j]));
+    if u.melee_only && !e_bld || fists {
         // Melee only (OB+0x2a bit2, 0x51bdc6): always the first index; not against buildings.
         chosen = Some(0);
     }
@@ -633,7 +688,7 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
             let p = u.prio;
             crate::motion::smart_send_to_ex(
                 u,
-                map.land_areas.as_ref(),
+                crate::motion::Routes::of(&map, t),
                 ex,
                 ey,
                 0,
@@ -712,8 +767,12 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
         // holds him off.
         (reach, min) = if off { (reach.min(close), 0) } else { (reach.max(dst_c + 1), 0) };
     }
+    let near = crate::ship::ai_reach(w, i);
     let u = &mut w.units[i];
-    if dst >= min && dst_c < reach {
+    if dst >= min && dst_c < reach && dst_c < near {
+        if afloat {
+            u.dest = None; // 0x5259c0
+        }
         let mut ddir = en_dir.wrapping_sub(u.dir) as i8;
         let mrot = t.rotate;
         let mrot1 = (mrot + mrot / 2).min(16);
@@ -756,7 +815,9 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
         }
         if i32::from(ddir).abs() < mrot1 {
             u.dir = en_dir;
-            if usize::from(u.local_stance) == k + 1 {
+            // A canoe never plays the change of stance (`NEWSHEEPS` shows `#PSTAND` at once):
+            // for water units the stance they want counts (0x525c50).
+            if usize::from(if afloat { u.stance } else { u.local_stance }) == k + 1 {
                 if !delayed || ta.attacks[k].no_pause {
                     // A shot starts only along a free line (0x51f9e9..0x520062).
                     if a.weapon.is_some() && !clear_to_strike(w, i, aim, k, can_set_delay) {
@@ -2214,14 +2275,40 @@ pub fn visible_between(w: &World, from: Pos, to: Pos, me: usize) -> bool {
     })
 }
 
-/// The first enemy in a 128 px cell that the searcher can hurt (`SearchEnemyInCell`
-/// 0x525ac1): guards only while they attack.
-fn enemy_in_cell(w: &World, u: &Unit, kill: u8, cx: i32, cy: i32, engaged: &[u8]) -> Option<usize> {
+/// What [`search_victims`] looks for (the last argument of `SearchEnemyInCell`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Prey {
+    /// Enemies the unit can hurt.
+    Enemies,
+    /// Those, and anything an enemy left unguarded that can be captured (mode 2): men on land.
+    Loot,
+    /// Wounded friends (mode 1): priests, and shamans now and then.
+    Wounded,
+}
+
+/// The first object in a 128 px cell the searcher is after (`SearchEnemyInCell` 0x525ac1,
+/// 0x52bed8 in Fight Back 1.50): guards only while they attack.
+fn enemy_in_cell(w: &World, u: &Unit, prey: Prey, kill: u8, cx: i32, cy: i32, engaged: &[u8]) -> Option<usize> {
     let ok = |k: &&u32| {
         let o = &w.units[**k as usize];
-        o.active() && u.hostile(o) && w.catalog.get(o.kind).materials & kill != 0 && (!o.guard || o.target().is_some())
+        if !o.active() || u.hostile(o) == (prey == Prey::Wounded) || o.guard && o.target().is_none() {
+            return false;
+        }
+        let t = w.catalog.get(o.kind);
+        match prey {
+            Prey::Wounded => t.materials & kill != 0 && o.life < o.max_life,
+            Prey::Enemies => t.materials & kill != 0,
+            Prey::Loot => t.materials & kill != 0 || t.role.capture && crate::capture::capturable_now(w, **k as usize),
+        }
     };
     let b = &w.buckets;
+    if prey == Prey::Wounded {
+        // Only cells where a friend is present.
+        if b.presence(cx, cy) & u.nmask == 0 {
+            return None;
+        }
+        return b.get(cx, cy).iter().find(ok).map(|&k| k as usize);
+    }
     // NPresence: only cells where a nation outside the searcher's friends is present.
     if b.presence(cx, cy) & !u.nmask == 0 {
         return None;
@@ -2288,7 +2375,8 @@ fn burn(w: &mut World, i: usize) {
 /// from one random unit per enemy cell of its square; others take the nearest enemy to the
 /// search centre (`SEARCH_ENEMY_RADIUS`, centred `_SHIFT` ahead) after a `rando() > 0x2000`
 /// skip, or, with a search square wider than 10 cells, from 6 random cells. The target must
-/// be visible past building boxes; the attack has priority 1.
+/// be visible past building boxes; the attack has priority 1. Priests look for wounded friends
+/// instead, shamans in one search of eight, and men also go for what they can capture ([`Prey`]).
 pub fn search_victims(w: &mut World) {
     let catalog = w.catalog.clone();
     let tm = (w.tick.0 + 1) as usize;
@@ -2321,6 +2409,14 @@ pub fn search_victims(w: &mut World) {
         let (sr, ss) = (t.search_radius, t.search_shift);
         let rx = (sr >> 11) + 1;
         let garrison = u.building && !t.shot_points.is_empty() && !u.inside.is_empty();
+        // What it is after (0x52d522..0x52d5cb in Fight Back 1.50).
+        let afloat = t.medium == crate::catalog::Medium::Water;
+        let prey = match t.role.healer {
+            Some(Healer::Priest) => Prey::Wounded,
+            Some(Healer::Shaman) if w.random.rando() < 0x1000 => Prey::Wounded,
+            _ if t.role.capture || afloat || u.building => Prey::Enemies,
+            _ => Prey::Loot,
+        };
         // The 3-in-4 skip comes before any work (the setup above it draws nothing).
         if !garrison && rx <= 10 && w.random.rando() > 0x2000 {
             continue;
@@ -2338,7 +2434,7 @@ pub fn search_victims(w: &mut World) {
         let side = 2 * rx + 1;
         let mut best = (10_000_000, None);
         let nearest = |w: &World, best: &mut (i32, Option<usize>), cx: i32, cy: i32| {
-            if let Some(k) = enemy_in_cell(w, &w.units[i], kill_mask, cx, cy, &engaged) {
+            if let Some(k) = enemy_in_cell(w, &w.units[i], prey, kill_mask, cx, cy, &engaged) {
                 let o = &w.units[k];
                 let d = norma(o.pos.x - c.x, o.pos.y - c.y);
                 if d > min_r {
@@ -2416,11 +2512,12 @@ pub fn search_victims(w: &mut World) {
                         continue;
                     }
                     w.random.rando();
-                    if w.buckets.presence(cx, cy) & !w.units[i].nmask == 0 {
+                    let own = w.units[i].nmask;
+                    if w.buckets.presence(cx, cy) & if prey == Prey::Wounded { own } else { !own } == 0 {
                         continue;
                     }
                     w.random.rando();
-                    let Some(k) = enemy_in_cell(w, &w.units[i], kill_mask, cx, cy, &engaged) else { continue };
+                    let Some(k) = enemy_in_cell(w, &w.units[i], prey, kill_mask, cx, cy, &engaged) else { continue };
                     w.random.rando();
                     let o = &w.units[k];
                     let d = norma(o.pos.x - c.x, o.pos.y - c.y);

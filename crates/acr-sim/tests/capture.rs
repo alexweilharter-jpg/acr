@@ -144,3 +144,46 @@ fn an_empty_building_captured_when_free_changes_sides() {
     run32(&mut w);
     assert_eq!(owner(&w, b), 0);
 }
+
+/// `AutoKill` (0x52f235 in Fight Back 1.50): a computer player's house goes over burning; its
+/// unfinished building site is lost instead of changing hands.
+#[test]
+fn an_auto_kill_building_is_taken_in_flames() {
+    let mut c = Catalog::new();
+    let soldier = c.add(ObjectType::from_def("Sol(EN)", &UnitDef::parse(SOLDIER.as_bytes())));
+    let def = SITE.replace("LIFE 1000", "LIFE 5000\r\nSLOWDEATH").replace("[END]", "CANBECAPTUREDWHENFREE\r\n[END]");
+    let house = c.add(ObjectType::from_def("Hou(EN)", &UnitDef::parse(def.as_bytes())));
+    let mut w = World::new(Arc::new(MapGrid::open(1)), Arc::new(c), Arc::new(Formations::default()));
+    let done = w.spawn(house, 1, Pos::from_pixels(2000, 2000), 0);
+    let site = w.spawn(house, 1, Pos::from_pixels(4000, 2000), 0);
+    w.units[site.0 as usize].stage = 4;
+    for b in [done, site] {
+        w.units[b.0 as usize].auto_kill = true;
+        let x = if b == done { 2150 } else { 4150 };
+        w.spawn(soldier, 0, Pos::from_pixels(x, 2000), 0);
+    }
+    run32(&mut w);
+    assert_eq!(owner(&w, done), 0);
+    let life = w.units[done.0 as usize].life;
+    assert!((1..2000).contains(&life), "taken over burning, life {life}");
+    assert!(!w.units[site.0 as usize].living(), "the building site is lost");
+    for _ in 0..600 {
+        w.step(&[]);
+    }
+    assert!(!w.units[done.0 as usize].living(), "nobody repaired the house: it burnt down");
+}
+
+/// A peasant that is just walking out of a building (`unlimited`) is killed, not captured
+/// (0x52f21c in Fight Back 1.50).
+#[test]
+fn a_peasant_leaving_a_building_dies_instead() {
+    let (mut w, k) = setup();
+    let p = w.spawn(k.peasant, 1, Pos::from_pixels(2000, 2000), 0);
+    w.spawn(k.soldier, 0, Pos::from_pixels(2200, 2000), 0);
+    for _ in 0..32 {
+        w.units[p.0 as usize].unlimited = true;
+        w.step(&[]);
+    }
+    assert!(!w.units[p.0 as usize].living());
+    assert_eq!(owner(&w, p), 1);
+}

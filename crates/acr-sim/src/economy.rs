@@ -580,7 +580,8 @@ fn production_link(w: &mut World, b: usize) {
             let rx = w.random.rando();
             let map = w.map.clone();
             let (tx, ty) = ((r.x + ((rx - 0x4000) >> 2)) >> 4, (r.y + ((ry - 0x4000) >> 2)) >> 4);
-            crate::motion::smart_send_to(&mut w.units[id.0 as usize], map.water_areas.as_ref(), tx, ty, 0, 0, 0x80);
+            let routes = crate::motion::Routes::of(&map, w.catalog.get(head.kind));
+            crate::motion::smart_send_to(&mut w.units[id.0 as usize], routes, tx, ty, 0, 0, 0x80);
         }
         census(w, owner);
         renew(w, b, &head);
@@ -894,7 +895,9 @@ pub fn enter(w: &mut World, i: usize, b: usize, prio: u8, append: bool) -> bool 
 /// (`OB+0xef = order+4`, 0x5f46d3).
 pub fn enter_ex(w: &mut World, i: usize, b: usize, prio: u8, ord: u8) -> bool {
     use crate::motion::{ORD_APPEND, ORD_FRONT};
-    if !can_enter(w, &w.units[i], &w.units[b]) || w.units[i].prio > prio {
+    // `CreateOrder` gives none to a unit on its way out of a building.
+    let leaving = w.units[i].unlimited && ord != ORD_APPEND;
+    if !can_enter(w, &w.units[i], &w.units[b]) || w.units[i].prio > prio || leaving {
         return false;
     }
     let id = w.units[b].id;
@@ -978,7 +981,15 @@ pub fn enter_link(w: &mut World, i: usize, building: EntityId, prio: u8) {
             storm(w, i, b);
             return;
         }
-        // An empty enemy building is taken (0x5f4b6c..0x5f4e59).
+        // An empty enemy building is taken (0x5f4b6c..0x5f4e59); `AutoKill` (0x617f8e in Fight
+        // Back 1.50) sets it on fire first.
+        if w.units[b].auto_kill {
+            crate::combat::destruct_building(w, b);
+            if !w.units[b].living() {
+                w.units[i].pop_order();
+                return;
+            }
+        }
         let new = w.units[i].owner;
         crate::capture::change_side(w, b, new);
         let bu = &mut w.units[b];

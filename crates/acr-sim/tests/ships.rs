@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use acr_formats::defs::UnitDef;
+use acr_formats::defs::nres::weapon_kinds;
 use acr_sim::catalog::{Catalog, ObjectType};
 use acr_sim::formation::Formations;
 use acr_sim::map::MapGrid;
@@ -151,4 +152,38 @@ fn a_fishing_boat_flees_from_a_ship() {
     // 256 px west (and south) of where it fished, away from the ship.
     let d = u.dest.expect("sails off").pixels();
     assert!(1150 - d.0 >= 256 + 120, "flees west: {d:?}");
+}
+
+const CANOE: &str = "NAME Kan\r\nUSERLC 0 G SHADOW 0 0\r\nMEDIA WATER\r\nMOTIONSTYLE NEWSHEEPS\r\n#STAND 65 1 1 0\r\n\
+    #PSTAND 9 1 2 0\r\n@MOTION_L 9 0 0 31\r\n@MOTION_R 9 0 0 31\r\n@ATTACK 9 0 0 59\r\n@PATTACK 9 0 0 10\r\n\
+    @UATTACK 9 0 10 0\r\nSETACTIVEPOINT2 #ATTACK 31 103 123 84 123 66 119 54 112 50 105 50 90 62 82 76 77 95 72 \
+    103 123 84 123 66 119 54 112 50 105 50 90 62 82 76 77 95 72\r\nGEOMETRY 1 35 40\r\nDAMAGE 0 199\r\nLIFE 1500\r\n\
+    MATHERIAL 1 BODY\r\nWEAPON 0 ARROW\r\nWEAPONKIND 0 STRELA\r\nATTACK_ANGLES 0 -255 255\r\n\
+    ATTACK_RADIUS 0 100 850\r\nDET_RADIUS 0 0 7000\r\nADD_ATTACK_RADIUS 0 32\r\nATTACK_PAUSE 0 10\r\n\
+    SEARCH_ENEMY_RADIUS 850\r\nZPOINTS 1 1\r\nCANKILL 2 BODY WOOD\r\nSTANDGROUND\r\n[END]\r\n";
+
+/// Canoes and boats (`NEWSHEEPS`) sail into range and shoot (0x521e25, 0x5259c0, 0x525c50):
+/// they keep their course until then and strike with the stance of the attack, not that of the
+/// body.
+#[test]
+fn a_canoe_sails_into_range_and_shoots() {
+    let mut c = Catalog::new();
+    let par = c.add(ObjectType::from_def("Par(EN)", &UnitDef::parse(FERRY.as_bytes())));
+    let kan = c.add(ObjectType::from_def("Kan(EN)", &UnitDef::parse(CANOE.as_bytes())));
+    c.set_weapon_kinds(&weapon_kinds(b"[WEAPONS]\r\nSTRELA 12 18 HRB\r\n[UNITKINDS]\r\n"));
+    let mut w = World::new(Arc::new(lake(2600)), Arc::new(c), Arc::new(Formations::default()));
+    let k = w.spawn(kan, 0, Pos::from_pixels(400, 2000), 64);
+    let f = w.spawn(par, 1, Pos::from_pixels(2200, 2000), 0);
+    w.step(&[Command::Attack { player: 0, units: vec![k], target: f }]);
+    let shot = |w: &World| w.units[k.0 as usize].max_delay != 0;
+    for _ in 0..600 {
+        w.step(&[]);
+        if shot(&w) {
+            break;
+        }
+    }
+    let (kan, ferry) = (&w.units[k.0 as usize], &w.units[f.0 as usize]);
+    assert!(shot(&w), "no shot from {:?}, orders {:?}", kan.pos.pixels(), kan.orders);
+    let d = ferry.pos.pixels().0 - kan.pos.pixels().0;
+    assert!((100..=950).contains(&d), "from its range: {d} px");
 }

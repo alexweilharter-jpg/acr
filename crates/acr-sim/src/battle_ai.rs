@@ -69,7 +69,7 @@ pub fn tick(w: &mut World) {
     let mut acts = Vec::new();
     for i in (phase..w.units.len()).step_by(8) {
         let u = &w.units[i];
-        if u.owner >= 8 || w.battle_ai & (1 << u.owner) == 0 || u.brigade.is_some() || !soldier(w, i) {
+        if u.owner >= 8 || w.battle_ai & (1 << u.owner) == 0 || u.brigade.is_some() || u.unlimited || !soldier(w, i) {
             continue;
         }
         let t = w.catalog.get(u.kind);

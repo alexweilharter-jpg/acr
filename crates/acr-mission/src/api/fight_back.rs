@@ -18,10 +18,27 @@ pub const FUNCTIONS: &[ApiFn] = &[
     done("GetTotalAmount2", 0x561b00, get_total_amount2),
     done("RefreshScreen", 0x566bfb, refresh_screen),
     done("RepairBuildingsBySel", 0x569b74, repair_buildings_by_sel),
+    done("SelAutoKill", 0x565364, sel_auto_kill),
     done("SelectUnits1", 0x562dc7, select_units1),
     done("SetAIProperty", 0x5693ee, set_ai_property),
     done("SetScenarioVisionMode", 0x573813, set_scenario_vision_mode),
 ];
+
+/// `void SelAutoKill(byte nation)`: the selected objects are destroyed instead of captured from
+/// now on. No mission or AI of the game imports it.
+fn sel_auto_kill(api: &mut Api, c: &mut Call) -> Result<u32> {
+    let n = usize::from(api.assign(c.u8(0)?));
+    if n >= 8 {
+        api.st.error("SelAutoKill(Nat) : Invalid parameters");
+        return Ok(0);
+    }
+    for m in &api.st.selection[n] {
+        if let Some(u) = api.world.units.get_mut(usize::from(m.id)).filter(|u| u.alive) {
+            u.auto_kill = true;
+        }
+    }
+    Ok(0)
+}
 
 /// `void SelectUnits1(byte nation, GAMEOBJ* units, bool add)`: like `SelectUnits`, but only
 /// the living members the given nation owns, and none twice.
@@ -230,6 +247,14 @@ mod tests {
             .collect();
         assert_eq!(targets, [3, 4], "the first building now, the second one after it");
         assert!(w.units[1].orders.is_empty(), "not selected");
+    }
+
+    #[test]
+    fn sel_auto_kill_marks_the_selection() {
+        let (mut w, mut st) = game(&[3, 4]);
+        st.selection[0] = vec![member(&w, &st, 3)];
+        call("SelAutoKill", &[0], &mut w, &mut st);
+        assert_eq!([w.units[3].auto_kill, w.units[4].auto_kill], [true, false]);
     }
 
     #[test]

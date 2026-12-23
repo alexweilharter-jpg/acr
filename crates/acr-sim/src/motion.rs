@@ -30,12 +30,32 @@ fn layer<'a>(w: &'a crate::map::MapGrid, t: &ObjectType) -> &'a LockMap {
 }
 
 /// The pathfinding areas of a type's medium (`TOP1` or `TOPW`).
-pub(crate) fn areas_of<'a>(map: &'a crate::map::MapGrid, t: &ObjectType) -> Option<&'a AreaGraph> {
+fn areas_of<'a>(map: &'a crate::map::MapGrid, t: &ObjectType) -> Option<&'a AreaGraph> {
     match t.medium {
         crate::catalog::Medium::Land => map.land_areas.as_ref(),
         crate::catalog::Medium::Water => map.water_areas.as_ref(),
     }
 }
+
+/// The areas `SmartSendTo` looks at.
+#[derive(Clone, Copy, Default)]
+pub struct Routes<'a> {
+    /// Those of the unit's element (land or water): its way.
+    own: Option<&'a AreaGraph>,
+    /// The land areas: they measure how far the target is, for ships too ([`SHORT_WAY`]).
+    land: Option<&'a AreaGraph>,
+}
+
+impl<'a> Routes<'a> {
+    /// The areas for a unit of type `t`.
+    pub fn of(map: &'a crate::map::MapGrid, t: &ObjectType) -> Self {
+        Self { own: areas_of(map, t), land: map.land_areas.as_ref() }
+    }
+}
+
+/// Targets nearer than this (64 px cells, `GetTopDist`) are walked to directly instead of over
+/// the area centres (0x5320be in Fight Back 1.50; 1.46 routes every move).
+const SHORT_WAY: i32 = 0x23;
 
 /// Frames of an animation slot, if the type has it.
 pub(crate) fn anim_frames(t: &ObjectType, kind: AnimKind) -> Option<i32> {
@@ -97,8 +117,8 @@ pub fn send_to_typed(u: &mut Unit, pos: Pos, prio: u8, ord: u8) -> bool {
 
 /// `SmartSendTo` (0x52bc95): a move routed over the pathfinding areas to `(x, y)` plus the
 /// unit's group offset `(dx, dy)` (world pixels).
-pub fn smart_send_to(u: &mut Unit, areas: Option<&AreaGraph>, x: i32, y: i32, dx: i32, dy: i32, prio: u8) {
-    smart_send_to_ex(u, areas, x, y, dx, dy, prio, ORD_REPLACE, false);
+pub fn smart_send_to(u: &mut Unit, routes: Routes, x: i32, y: i32, dx: i32, dy: i32, prio: u8) {
+    smart_send_to_ex(u, routes, x, y, dx, dy, prio, ORD_REPLACE, false);
 }
 
 /// Order types of `CreateOrder` (0x525752): replace all orders, put the new one in front
@@ -108,11 +128,11 @@ pub const ORD_FRONT: u8 = 1;
 pub const ORD_APPEND: u8 = 2;
 
 /// `SmartSendTo` with the order placement `ord` (`ORD_*`; other values replace, like
-/// `CreateOrder`).
+/// `CreateOrder`). As in Fight Back (0x532030), a target nearby is walked to directly.
 #[allow(clippy::too_many_arguments)]
 pub fn smart_send_to_ex(
     u: &mut Unit,
-    areas: Option<&AreaGraph>,
+    Routes { own: areas, land }: Routes,
     mut x: i32,
     mut y: i32,
     mut dx: i32,
@@ -121,6 +141,15 @@ pub fn smart_send_to_ex(
     ord: u8,
     stance_walk: bool,
 ) {
+    // Priority 0 (attack-move, patrol) walks in stance 1 where the type can (0x52bf0b).
+    let ground_state = u8::from(prio & 0x7f == 0 && stance_walk);
+    let (ux, uy) = u.pos.pixels();
+    if land.is_some_and(|g| g.count > 0 && g.top_dist((x >> 6, y >> 6), (ux >> 6, uy >> 6)) < SHORT_WAY) {
+        if send_to_typed(u, Pos::from_pixels(x + dx, y + dy), prio, ord) {
+            walk_in(u, ground_state);
+        }
+        return;
+    }
     while norma(dx, dy) > 128 {
         let n = norma(dx, dy);
         let (ndx, ndy) = (dx * 120 / n, dy * 90 / n);
@@ -130,7 +159,9 @@ pub fn smart_send_to_ex(
     }
     x = x.max(64);
     y = y.max(64);
-    if prio < u.prio && !u.orders.is_empty() {
+    // `CreateOrder` (0x525752; FB 0x52bb5a) gives no order to a unit on its way out of a
+    // building or over water: with its route gone it would never become solid again.
+    if prio < u.prio && !u.orders.is_empty() || u.unlimited {
         return;
     }
     let Some(g) = areas.filter(|g| g.count > 0) else {
@@ -149,16 +180,12 @@ pub fn smart_send_to_ex(
     if ord != ORD_FRONT && ord != ORD_APPEND {
         u.orders.clear();
     }
-    // The order keeps `prio & 0x7f`; priority 0 (attack-move, patrol) marks `InPatrol`
-    // (0x52bef4) and walks in stance 1 where the type can (0x52bf0b).
+    // The order keeps `prio & 0x7f`; priority 0 marks `InPatrol` (0x52bef4).
     let prio = prio & 0x7f;
     if prio == 0 {
         u.in_patrol = true;
     }
-    u.ground_state = u8::from(prio == 0 && stance_walk);
-    if u.target().is_none() {
-        u.stance = u.ground_state;
-    }
+    walk_in(u, ground_state);
     let order = Order::SmartSendTo { x, y, dx, dy, prio, area: None };
     if ord == ORD_APPEND {
         // Appended behind the current orders; the unit's priority (OB+0xef) is only set
@@ -167,6 +194,14 @@ pub fn smart_send_to_ex(
     } else {
         u.orders.push(order);
         u.prio = prio;
+    }
+}
+
+/// The stance a move is made in, at once unless the unit is attacking.
+fn walk_in(u: &mut Unit, ground_state: u8) {
+    u.ground_state = ground_state;
+    if u.target().is_none() {
+        u.stance = ground_state;
     }
 }
 
@@ -1010,7 +1045,7 @@ pub fn group_send_ex(world: &mut World, ids: &[usize], x: i32, y: i32, mv: Group
         // Planner.Send (0x4ac20d) ends stand ground of every free unit it sends.
         world.units[i].stand_ground = false;
         let sw = stance_walker(world, i);
-        let areas = areas_of(&map, world.catalog.get(world.units[i].kind));
+        let areas = Routes::of(&map, world.catalog.get(world.units[i].kind));
         let (dx, dy) = ((sx - x16) >> 4, (sy - y16) >> 4);
         let (tx, ty) = (x16 >> 4, y16 >> 4);
         let Some(d) = dir else {
@@ -1116,8 +1151,9 @@ fn group_places(world: &World, brigades: &[u16], x: i32, y: i32, dir: u8) -> (Ve
 
 /// 0x41bfdb with order type 1: a turn to `dir` put in front of the orders.
 fn turn_to_front(world: &mut World, i: usize, dir: u8) {
-    let t = world.catalog.get(world.units[i].kind);
-    if t.transport || t.motion_style == crate::catalog::MotionStyle::NewShips || t.building {
+    let u = &world.units[i];
+    let t = world.catalog.get(u.kind);
+    if t.transport || t.motion_style == crate::catalog::MotionStyle::NewShips || t.building || u.unlimited {
         return;
     }
     world.units[i].orders.push(Order::Turn { dir });
@@ -1126,8 +1162,9 @@ fn turn_to_front(world: &mut World, i: usize, dir: u8) {
 /// 0x41bfdb with order type 2: a turn to `dir` appended to the orders (not for transports,
 /// `NEWSHEEPS` ships or buildings).
 pub fn turn_to(world: &mut World, i: usize, dir: u8) {
-    let t = world.catalog.get(world.units[i].kind);
-    if t.transport || t.motion_style == crate::catalog::MotionStyle::NewShips || t.building {
+    let u = &world.units[i];
+    let t = world.catalog.get(u.kind);
+    if t.transport || t.motion_style == crate::catalog::MotionStyle::NewShips || t.building || u.unlimited {
         return;
     }
     world.units[i].orders.insert(0, Order::Turn { dir });
@@ -1166,6 +1203,9 @@ pub fn patrol(world: &mut World, ids: &[usize], x: i32, y: i32) {
     let gy = (free.iter().map(|&i| i64::from(world.units[i].pos.y)).sum::<i64>() / n) as i32;
     for (i, (sx, sy)) in place(world, &free, x16, y16, gx - x16, gy - y16) {
         let u = &mut world.units[i];
+        if u.unlimited {
+            continue;
+        }
         u.orders.clear();
         u.path.clear();
         u.orders.push(Order::Patrol { a: u.pos.pixels(), b: (sx >> 4, sy >> 4), back: true });
@@ -1176,7 +1216,7 @@ pub fn patrol(world: &mut World, ids: &[usize], x: i32, y: i32) {
 /// `PatrolLink` (0x4ea3f0): the next leg, a priority-0 move put in front of the patrol.
 fn patrol_link(world: &mut World, i: usize) {
     let map = world.map.clone();
-    let areas = areas_of(&map, world.catalog.get(world.units[i].kind));
+    let areas = Routes::of(&map, world.catalog.get(world.units[i].kind));
     let sw = stance_walker(world, i);
     let u = &mut world.units[i];
     let Some(Order::Patrol { a, b, back }) = u.orders.last_mut() else { return };

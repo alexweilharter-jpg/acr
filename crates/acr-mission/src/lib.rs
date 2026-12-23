@@ -376,17 +376,8 @@ impl Scripts {
             acr_sim::prof_scope!("script.ai.enum_prop");
             crate::aicity::enum_prop(&mut self.state, world, nation);
         }
-        // Refresh the objects the DLL holds pointers to, run, copy the AI's writes back.
-        let mirrored: Vec<u16> =
-            self.state.mirrors.get(&vm_id).map(|s| s.iter().copied().collect()).unwrap_or_default();
-        for &idx in &mirrored {
-            let _ = guest::write_mirror(
-                &mut ai.vm.machine.mem,
-                &self.state,
-                world,
-                acr_sim::world::EntityId(u32::from(idx)),
-            );
-        }
+        self.state.amounts.clear();
+        // Run, then copy what the DLL wrote into the objects it got (`GetOBJ`) back.
         let mut api = Api {
             st: &mut self.state,
             world,
@@ -399,9 +390,7 @@ impl Scripts {
         if let Err(e) = ai.vm.tick(&mut api) {
             self.errors.push(e);
         }
-        let mirrored: Vec<u16> =
-            self.state.mirrors.get(&vm_id).map(|s| s.iter().copied().collect()).unwrap_or_default();
-        for idx in mirrored {
+        for idx in std::mem::take(&mut self.state.mirrors) {
             let _ = guest::read_back(&ai.vm.machine.mem, world, idx);
         }
         acr_sim::prof_scope!("script.ai.execute");

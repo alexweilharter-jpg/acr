@@ -34,6 +34,7 @@ pub mod construction;
 pub mod desant;
 pub mod economy;
 pub mod fixed;
+pub mod fleet;
 pub mod fog;
 pub mod formation;
 pub mod gather;

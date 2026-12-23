@@ -2,7 +2,7 @@
 //! SCENINF` at 0x28b7748 and the registries around it), shared by the mission and all AI DLLs.
 
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use acr_formats::M3dMap;
 use acr_formats::m3d::Areas;
@@ -206,7 +206,6 @@ pub struct ScriptState {
     /// tick, see `Scripts::set_fog`); `None` reads as everything visible, like fog off.
     pub fog: Option<acr_sim::fog::Fog>,
     /// `SetScenarioVisionMode`: the player also sees what his allies see.
-    #[serde(default)]
     pub allied_vision: bool,
     /// `TextDisable[52]`: hidden `{A}`..`{z}` sections of `#BRIEFING`.
     #[serde(with = "acr_sim::saved::array")]
@@ -271,8 +270,16 @@ pub struct ScriptState {
     pub seen_units: usize,
     /// The AI cities (projects of the computer players).
     pub cities: [crate::aicity::City; 8],
-    /// Unit indices mirrored into each machine (`GetOBJ`), refreshed around AI calls.
-    pub mirrors: BTreeMap<u8, BTreeSet<u16>>,
+    /// The units the running AI call has looked up (`GetOBJ`): it may write into them.
+    #[serde(skip)]
+    pub mirrors: BTreeSet<u16>,
+    /// How many objects of each type the running AI's nation has, and how many of them are
+    /// finished; counted at the first question (`GetUnits`) of each call.
+    #[serde(skip)]
+    pub(crate) amounts: Vec<(u32, u32)>,
+    /// The busy loops found so far (or that a caller is none), by machine and return address.
+    #[serde(skip)]
+    pub(crate) zone_scans: HashMap<(u8, u32), Option<crate::api::zone_scan::Scan>>,
     /// Game files the scripts may read (`RReset`/`Gopen`; DipServer's `Dip\*`), by normalized
     /// path; files they write live here too.
     #[serde(skip)]
@@ -336,7 +343,9 @@ impl ScriptState {
             production: Vec::new(),
             seen_units: 0,
             cities: Default::default(),
-            mirrors: BTreeMap::new(),
+            mirrors: BTreeSet::new(),
+            amounts: Vec::new(),
+            zone_scans: HashMap::new(),
             files: BTreeMap::new(),
             written: BTreeSet::new(),
             open_files: BTreeMap::new(),

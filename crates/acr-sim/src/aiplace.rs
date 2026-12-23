@@ -253,46 +253,10 @@ fn topology(w: &World, px: i32, py: i32) -> u16 {
         .unwrap_or(0xFFFF)
 }
 
-/// `TopDist` (0x43c7d8) between two 64 px cells.
+/// `TopDist` (0x43c7d8, [`crate::map::AreaGraph::top_dist`]) between two 64 px cells; the straight
+/// distance on a map without areas.
 fn top_dist(w: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> i32 {
-    let Some(g) = w.map.land_areas.as_ref() else { return norma(x1 - x2, y1 - y2) };
-    const OFF: [(i32, i32); 8] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
-    let find = |x: i32, y: i32| {
-        let a = g.area_at(x, y);
-        if a < 0xFFFE {
-            return a;
-        }
-        OFF.iter().map(|(dx, dy)| g.area_at(x + dx, y + dy)).find(|&a| a < 0xFFFE).unwrap_or(0xFFFF)
-    };
-    let (a1, a2) = (find(x1, y1), find(x2, y2));
-    if a1 >= 0xFFFE || a2 >= 0xFFFE {
-        return 0xFFFF;
-    }
-    let direct = norma(x1 - x2, y1 - y2);
-    if a1 == a2 {
-        return direct;
-    }
-    let n1 = g.next_hop(a1, a2);
-    if n1 == 0xFFFF {
-        return 0xFFFF;
-    }
-    if n1 == a2 {
-        return direct;
-    }
-    let n2 = g.next_hop(a2, a1);
-    if n2 == 0xFFFF {
-        return 0xFFFF;
-    }
-    if n2 == a1 {
-        return direct;
-    }
-    let c = |a: u16| g.centers.get(usize::from(a)).copied().unwrap_or((0, 0));
-    let (c1, c2) = (c(n1), c(n2));
-    let mut r = norma(x1 - c1.0, y1 - c1.1) + norma(x2 - c2.0, y2 - c2.1);
-    if n1 != n2 {
-        r += i32::from(g.dist.get(usize::from(n1) * g.count + usize::from(n2)).copied().unwrap_or(0xFFFF));
-    }
-    r
+    w.map.land_areas.as_ref().map_or_else(|| norma(x1 - x2, y1 - y2), |g| g.top_dist((x1, y1), (x2, y2)))
 }
 
 /// What a cell test needs besides the maps.

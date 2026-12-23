@@ -28,8 +28,19 @@ pub struct ResDat {
     pub resources: Vec<(String, [u32; 8])>,
     /// Relief type names ("Bodentyp").
     pub reliefs: Vec<String>,
-    /// Landscape styles: name and `(players, land shape file)` choices.
-    pub styles: Vec<(String, Vec<(i32, String)>)>,
+    /// Landscape styles.
+    pub styles: Vec<Style>,
+}
+
+/// A landscape style of the random map menu.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Style {
+    pub name: String,
+    /// What the computer players are told about the map (`StartAI`, `GetLandType`): 0 land,
+    /// 1 a continent with a sea, 2 islands. From 2 on they build ports and ships.
+    pub land_type: u8,
+    /// `(players, land shape file)` choices.
+    pub maps: Vec<(i32, String)>,
 }
 
 impl ResDat {
@@ -57,12 +68,25 @@ impl ResDat {
         for row in section(&mut rows)? {
             res.reliefs.push(row[0].clone());
         }
-        for row in section(&mut rows)? {
-            let n = int(row.get(3)).unwrap_or(0).max(0) as usize;
-            let maps = (0..n).filter_map(|i| Some((int(row.get(4 + 2 * i))?, row.get(5 + 2 * i)?.clone()))).collect();
-            res.styles.push((row.get(1)?.clone(), maps));
+        for (i, mut row) in section(&mut rows)?.into_iter().enumerate() {
+            // `#n` in front is the land type; without it the row's number is (0x46210b).
+            let land_type = match row[0].strip_prefix('#').map(str::to_owned) {
+                Some(n) => {
+                    row.remove(0);
+                    n.parse().unwrap_or(0)
+                }
+                None => i as u8,
+            };
+            let n = int(row.get(2)).unwrap_or(0).max(0) as usize;
+            let maps = (0..n).filter_map(|i| Some((int(row.get(3 + 2 * i))?, row.get(4 + 2 * i)?.clone()))).collect();
+            res.styles.push(Style { name: row.first()?.clone(), land_type, maps });
         }
         Some(res)
+    }
+
+    /// The land type of a landscape ([`crate::Settings::landscape`]); 0 for ACR's own sea map.
+    pub fn land_type(&self, landscape: usize) -> u8 {
+        self.styles.get(landscape).map_or(0, |s| s.land_type)
     }
 }
 
@@ -258,13 +282,16 @@ mod tests {
     fn reads_res_dat() {
         let res = ResDat::parse(
             b"2 1\r\nRA_Lean 1 1 1\r\nRA_Rich 4 3 3\r\n1 0\r\nRA_Normal 6 1 2 3 4 5 6\r\n1 0\r\nRT_Plane\r\n\
-              1 1\r\n#0 LT_Land 000.STY 2 2 a2.msp 3 a3.msp\r\n",
+              2 1\r\n#2 LT_Islands 000.STY 2 2 a2.msp 3 a3.msp\r\nLT_Own 000.STY 1 2 b2.msp\r\n",
         )
         .unwrap();
         assert_eq!(res.minerals[1], ("RA_Rich".into(), [4, 3, 3]));
         assert_eq!(res.resources[0].1, [1, 2, 3, 4, 5, 6, 0, 0]);
         assert_eq!(res.reliefs, ["RT_Plane"]);
-        assert_eq!(res.styles[0], ("LT_Land".into(), vec![(2, "a2.msp".into()), (3, "a3.msp".into())]));
+        let maps = vec![(2, "a2.msp".into()), (3, "a3.msp".into())];
+        assert_eq!(res.styles[0], Style { name: "LT_Islands".into(), land_type: 2, maps });
+        assert_eq!(res.styles[1], Style { name: "LT_Own".into(), land_type: 1, maps: vec![(2, "b2.msp".into())] });
+        assert_eq!([res.land_type(0), res.land_type(6)], [2, 0]);
     }
 
     #[test]

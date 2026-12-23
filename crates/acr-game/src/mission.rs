@@ -29,6 +29,8 @@ use crate::ui::{Ctx, GameKind, GameSetup, Screen};
 
 const MISSIONS: &str = "Missions\\Missions.txt";
 const NATIONS: &str = "NATIONS.LST";
+/// The random map menu's table: it knows what the AIs are told about a landscape.
+const RES_DAT: &str = "Terrain\\Res.dat";
 /// The diplomacy system for neutral tribes, loaded in every game like the original.
 const DIPSERVER: &str = "DipServer.dll";
 /// The victory or defeat text stays this long before the game ends (0x4bc7b0: 7000 ms).
@@ -56,6 +58,8 @@ pub struct MissionLink {
     dip_files: Vec<String>,
     /// Computer players of a random map (nations).
     computers: Vec<u8>,
+    /// The random map's landscape, for the land type the computer players are told.
+    landscape: Option<usize>,
     /// The nation of the player at this computer.
     local_player: u8,
     /// The local player's fog of war: stamped and blurred once per tick from the world and
@@ -193,6 +197,7 @@ impl MissionLink {
             text_sources: Vec::new(),
             dip_files: Vec::new(),
             computers,
+            landscape: if let GameKind::RandomMap(m) = &setup.kind { Some(m.landscape) } else { None },
             local_player,
             fog: None,
             fog_tick: None,
@@ -238,6 +243,9 @@ impl MissionLink {
         self.text_sources = Texts::sources(&normalized);
         let mut want: Vec<String> = self.text_sources.clone();
         want.push(NATIONS.to_owned());
+        if self.landscape.is_some() {
+            want.push(RES_DAT.to_owned());
+        }
         // DipServer and the files it reads.
         self.dip_files = normalized
             .iter()
@@ -369,10 +377,19 @@ impl MissionLink {
             }
         }
         let nations = self.file(NATIONS).unwrap_or_default().to_vec();
+        let land = self
+            .landscape
+            .zip(self.file(RES_DAT).and_then(acr_mapgen::ResDat::parse))
+            .map_or(0, |(landscape, res)| res.land_type(landscape));
         let mut ais = Vec::new();
         for &n in &self.computers {
             if let Some(p) = scripts.ai_dll_for(world, n, &nations) {
+                scripts.set_land_type(n, land);
                 ais.push((n, p));
+            } else {
+                // No peasant, no AI DLL (the sea map): its ships are still the computer's
+                // (`acr_sim::fleet`).
+                world.ai[usize::from(n & 7)] = true;
             }
         }
         if self.script.is_none() && ais.is_empty() && !scripts.has_diplomacy() {

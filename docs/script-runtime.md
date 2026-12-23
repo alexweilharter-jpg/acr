@@ -153,7 +153,7 @@ crate so that `acr-script` stays a generic Win32/x86 sandbox and `acr-sim` stays
 scripting; only this crate knows the engine's script-facing structures.
 
 ```sh
-acr mission-run <game-dir> <mission-id|map|dll> [--ticks N] [--trace] [--ai] [--dip] [--dip-click TICK]  # headless run, event log (`--teams 1,1,2`: allied nations of a random map)
+acr mission-run <game-dir> <mission-id|map|dll> [--ticks N] [--trace] [--ai] [--dip] [--dip-click TICK]  # headless run, event log (`--teams 1,1,2`: allied nations of a random map; `--units`: every 1000 ticks the units, resources, peasants' jobs, building sites, ships and how many marching units do not get on)
 acr mission-api                                                               # coverage table below
 ACR_GAME_DIR=<game-dir> cargo test -p acr-mission --test missions
 ```
@@ -195,10 +195,14 @@ address it reproduces.
   serial is derived from the index (`(index + 1) << 1`) and only bit 0 changes (on capture,
   as in the original). The original draws serials from a counter (0x4ef9ce), so no live
   object has serial 0 or 1; the AI DLLs count on it: their 256 building slots (City
-  `this+0x4b`, 0x36 bytes, `u16 index, u16 serial`) start zeroed and a slot is free only if
-  object `index` is gone or its `Serial >> 1` differs (Spain.dll 0x10007071..0x1000744a). With
-  serial 0 for unit 0 every zeroed slot looked taken, so new buildings never got a slot: no
-  builders, no miners.
+  `this+0x4b`, 0x36 bytes, `u16 index, u16 serial`) start zeroed, and a slot is free only if
+  its index is 0xFFFF or `GetOBJ(index)` finds an object whose `Serial >> 1` differs (May.dll
+  0x10003ab9..0x10003b42, Spain.dll 0x10007071..0x1000744a). A NULL does **not** free it. In the
+  original that is no trap, since a new object takes the first free slot from 0 on (FB
+  0x51bee0): something always stands at index 0. ACR therefore gives unit 0 a serial other than
+  0, and shows a removed unit as a dead object of another serial (bit 15 flipped) instead of
+  NULL. Before, no computer player found builders for a new site once unit 0, usually one of the
+  first player's peasants, had died or become a soldier in a fort.
 * **Random numbers**: `RandNew`/`GetRND` draw from the simulation's synchronised table
   (`World::random`), as in the original; the call order matters for determinism.
 * **Orders** (`SelSendTo`, `OBJ_SendTo`, attacks) become `Command`s for the current tick, so
@@ -219,9 +223,15 @@ address it reproduces.
   of nation k runs on ticks with `tmtmt % 8 == k` once the nation owned a peasant
   (`CenterFound`).
 * **Engine memory in the DLLs**: the AI DLLs read 20 `OneObject` fields directly (no pointer
-  chains): `GetOBJ(i)` returns a 0x100-byte mirror at `0x7000_0000 + 0x100·i`, refreshed when
-  handed out and before every `ProcessAI`, and written fields (`Life` for the AI's "immortal
-  group" trick, the stance, the carried load, `UnlimitedMotion`) are copied back afterwards.
+  chains) and keep no pointer beyond the call: `GetOBJ(i)` returns a 0x100-byte mirror at
+  `0x7000_0000 + 0x100·i`, written each time the unit is handed out. What the AI wrote goes back
+  into the world before the next refresh and after the call, and only the fields it changed (a
+  copy of them as handed out lies at +0xc0): `Life` and `MaxLife` (its transports get 65000), the
+  stance, the carried load, `UnlimitedMotion`, `NoSearchVictim`, `AutoKill`. A removed unit is
+  shown as a dead object with *another* serial number, as if its slot had been given to a new
+  object (FB 0x51bee0): the AIs' building slots start zeroed, and a slot is free only while
+  `GetOBJ` finds an object of another serial there (May.dll 0x10003ab9..0x10003b42). With NULL at
+  index 0 no computer player started a new building any more once unit 0 had died.
   Field table in `guest.rs`. Pointers into engine data that DLLs read (`GetListOfNearZones`,
   `GetInsideList`, `GetUnitExCaps`' unit id, `GetTextByID`, `GetGroupName`) point to copies in
   the guest heap of the calling DLL.
@@ -253,10 +263,22 @@ address it reproduces.
   takes the start group's units aboard and puts them into the destination group ashore.
   The host hands the start group to the simulation before each step and applies the units
   taken and landed before the next scripts run (`ScriptState::sync_desant`). The stock
-  DLLs only go to sea (ports, ferries, the start group) with land type 2 or 4
-  (`GetLandType`, `City+0x184`), which only `StartAI` and the playback of recorded games
-  set; a random map started from the menu keeps 0. `acr mission-run --land N` sets it for
-  the computer nations to exercise this.
+  DLLs only go to sea (ports, ferries, warships, the start group) with land type 2..4
+  (`GetLandType`, `City+0x184`). For a random map it comes from the landscape in
+  `Terrain\Res.dat`: `#n` in front of a style's row, else the row's number (0x46210b); as
+  shipped 0 for land, 1 for the Mediterranean and the continent, 2 for peninsulas, islands and
+  continents, and 0 for ACR's own sea map (`ResDat::land_type`). Missions get it from `StartAI`.
+  `acr mission-run --land N` sets it for the computer nations to exercise this. The AI moves
+  its attack group into the start group when no safe way by land exists and a docked ferry is
+  within reach (`DstX`, +0x84 of the mirror: 0 never docked, −1 at sea, else the landing point).
+* **Ships of the computer players**: the DLLs propose warships and fishing boats, the engine
+  chooses the port and commands the warships (`aicity::ship_ports`, `acr_sim::fleet`; see
+  "Fleets of the computer players" in `simulation.md`).
+* **Shortcut for empty groups** (`api/zone_scan.rs`): the busiest loops of all 17 AI DLLs (May.dll
+  0x10009e2d, 0x10009efb) clean and count one group per zone for each army, nearly all of them
+  empty. When such a loop asks for an empty group, ACR moves the DLL's loop counter on to the
+  last of the empty groups that follow. The DLL's results are the same (state hashes of games
+  with and without it agree); with four computer players the AIs take less than half the time.
 * **AI difficulty** (`GetDifficulty` 0x569555 and `GetDiff` read `City+0x183`, per nation):
   a mission start stores the menu's choice (0x53ea5d) for nations 0..=6; the random-map
   start (dialog 0x5cc630 → 0x5cd790, then the loop at 0x5b48cc..0x5b4a68) calls `StartAI`
@@ -355,12 +377,13 @@ The original saves less, through `GetDataForSave`/`SetSaveData` and the register
 
 ## API coverage
 
-Generated by `acr mission-api`: 271 functions: 260 done, 10 partial, 1 stubbed
+Generated by `acr mission-api`: 272 functions: 261 done, 10 partial, 1 stubbed
 
-Addresses are those of `dmcr.exe` 1.46. Seven functions exist only in Fight Back's 1.50 and carry
+Addresses are those of `dmcr.exe` 1.46. Eight functions exist only in Fight Back's 1.50 and carry
 its addresses (`crates/acr-mission/src/api/fight_back.rs`): `?ChangeDipDialog@@YAXPAD@Z`,
-`GetTotalAmount2`, `RefreshScreen`, `RepairBuildingsBySel`, `SelectUnits1`, `SetAIProperty` and
-`SetScenarioVisionMode`. Over 20 of its missions use them; an import without an entry returns 0.
+`GetTotalAmount2`, `RefreshScreen`, `RepairBuildingsBySel`, `SelAutoKill`, `SelectUnits1`,
+`SetAIProperty` and `SetScenarioVisionMode`. Over 20 of its missions use them (`SelAutoKill` none);
+an import without an entry returns 0.
 
 | function | original | status | notes |
 |---|---|---|---|
@@ -583,6 +606,7 @@ its addresses (`crates/acr-mission/src/api/fight_back.rs`): `?ChangeDipDialog@@Y
 | `SaveSelectedUnits` | 0x5671ad | done |  |
 | `SearchCapturedTopToDeffend` | 0x5734df | done |  |
 | `SelAttackGroup` | 0x560258 | done |  |
+| `SelAutoKill` | 0x565364 | done |  |
 | `SelCenter` | 0x563981 | done |  |
 | `SelChangeNation` | 0x561eaf | done |  |
 | `SelDie` | 0x5601c0 | done |  |

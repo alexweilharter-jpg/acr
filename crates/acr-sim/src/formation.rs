@@ -293,10 +293,12 @@ pub enum BOrder {
     /// The AI landing of a transport (`MakeDiversion` 0x425654, link 0x424957; see
     /// `desant`).
     Diversion(Box<crate::desant::Diversion>),
+    /// Warships of a computer player (Fight Back 1.50: 0x4241ab, link 0x42341e; see `fleet`).
+    Fleet(Box<crate::fleet::Fleet>),
 }
 
 impl BOrder {
-    /// The order's priority byte (+1): 0 for both kinds here.
+    /// The order's priority byte (+1): 0 for all kinds here.
     pub fn prio(&self) -> u8 {
         0
     }
@@ -353,6 +355,28 @@ pub struct Brigade {
 pub fn free_number(world: &World, owner: u8) -> u16 {
     let used: Vec<u16> = world.brigades.iter().filter(|b| b.alive && b.owner == owner).map(|b| b.number).collect();
     (0..).find(|n| !used.contains(n)).unwrap_or(0)
+}
+
+/// A brigade without a formation that carries out `order` (`GetFreeBrigade`, `InsertUnit`): a
+/// computer player's transport or fleet. Its units do not count as formation members.
+pub fn command_brigade(world: &mut World, owner: u8, members: Vec<Option<EntityId>>, order: BOrder) {
+    let number = free_number(world, owner);
+    world.brigades.push(Brigade {
+        owner,
+        alive: true,
+        shape: 0,
+        dir: 0,
+        members,
+        slots: Vec::new(),
+        orders: vec![order],
+        att_enm: false,
+        shooters: false,
+        kind: None,
+        bonus: (0, 0),
+        stand_timer: 0,
+        stamp: 0,
+        number,
+    });
 }
 
 /// Attack and defence bonus of brigade `b`'s shape (`n2`, `n4`, or standing `n1`, `n3`), plus
@@ -516,7 +540,8 @@ fn place(world: &mut World, b: usize, x0: i32, y0: i32, dir: u8, sort: bool) {
 fn send_members(world: &mut World, b: usize, prio: u8) {
     let br = world.brigades[b].clone();
     for (m, &slot) in br.members.iter().zip(&br.slots) {
-        if let Some(i) = alive(world, *m) {
+        // One still on his way out of a building takes no order; `Keep` sends him afterwards.
+        if let Some(i) = alive(world, *m).filter(|&i| !world.units[i].unlimited) {
             send_to(&mut world.units[i], Pos::from_pixels(slot.0, slot.1), prio, true);
         }
     }
@@ -907,6 +932,7 @@ pub fn run_brigades(world: &mut World) {
             Some(BOrder::Keep) => keep_positions(world, b),
             Some(BOrder::Bitva(_)) => bitva_link(world, b),
             Some(BOrder::Diversion(_)) => crate::desant::diversion_link(world, b),
+            Some(BOrder::Fleet(_)) => crate::fleet::link(world, b),
             None => {}
         }
         world.random.rando();
@@ -932,7 +958,7 @@ fn keep_positions(world: &mut World, b: usize) {
             let near = (u.cell.0 - cx).abs().max((u.cell.1 - cy).abs()) <= catalog.get(u.kind).stop_distance >> 8;
             if norma(target.x - u.pos.x, target.y - u.pos.y) > KEEP_TOLERANCE && !near {
                 settled = false;
-                if u.orders.is_empty() && !u.in_motion {
+                if u.orders.is_empty() && !u.in_motion && !u.unlimited {
                     send_to(u, target, crate::motion::PLAYER_PRIO, true);
                 }
                 continue;

@@ -302,7 +302,7 @@ mod tests {
         world.rules = setup.rules;
         if matches!(setup.kind, GameKind::RandomMap(_)) {
             world.battle_ai = 0b110;
-            (map.land_areas, map.water_areas) = Arc::make_mut(&mut world.map).add_missing_areas();
+            (map.land_areas, map.water_areas) = world.add_missing_areas();
         }
         let mut link = MissionLink::new(setup);
         let first = link.start(&paths);

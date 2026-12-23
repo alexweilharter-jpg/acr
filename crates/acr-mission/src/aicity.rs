@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+use acr_sim::catalog::usage;
 use acr_sim::world::EntityId;
 use acr_sim::{TypeId, World};
 
@@ -173,6 +174,10 @@ pub fn execute(st: &mut ScriptState, world: &mut World, nation: u8) {
         if let (Some(up), Some(b)) = (p.upgrade, p.producer) {
             // `PerformUpgrade` in the producer.
             acr_sim::upgrade::start(world, b.0 as usize, up);
+        } else if let Some(ports) = ship_ports(world, nation, p.kind) {
+            for b in ports {
+                acr_sim::economy::produce(world, b, p.kind, false);
+            }
         } else if let Some(b) = p.producer {
             // `ProduceByAI`: queued in the producer, paying the price; with a units collector
             // the unit joins it when it is born.
@@ -188,6 +193,27 @@ pub fn execute(st: &mut ScriptState, world: &mut World, nation: u8) {
     acr_sim::aiplace::process(world, nation, city.buildings_collector.is_some());
     feed_convertors(world, nation);
     st.cities[usize::from(nation)] = city;
+}
+
+/// Where a computer player builds a ship (`ProduceByAI` in Fight Back, 0x420b0a): one warship in
+/// every port without work, except the one kept for the fishing boats (0x42099f, 0x420a54,
+/// `acr_sim::desant`). They belong to no collector of the DLL. `None` for everything else,
+/// ferries included: those are ordered from the producer the project found.
+fn ship_ports(world: &World, nation: u8, kind: acr_sim::TypeId) -> Option<Vec<usize>> {
+    let t = world.catalog.get(kind);
+    let fishing = t.role.usage == usage::FISHER;
+    if t.transport || !fishing && !acr_sim::fleet::is_warship(t) {
+        return None;
+    }
+    let fishing_port = world.desant.cities[usize::from(nation & 7)].fishing_port;
+    let idle = |u: &&acr_sim::Unit| u.queue.is_empty() && u.research.is_none();
+    Some(
+        acr_sim::desant::ports(world, nation)
+            .filter(idle)
+            .filter(|u| (Some(u.id) == fishing_port) == fishing)
+            .map(|u| u.id.0 as usize)
+            .collect(),
+    )
 }
 
 /// Fight Back's barracks (`PEASANTCONVERTOR`) turn a peasant inside into the soldier at the
@@ -257,5 +283,48 @@ fn send_peasant(world: &mut World, nation: u8, b: usize) -> bool {
     match best {
         Some(i) => acr_sim::economy::enter(world, i, b, 0x90, false),
         None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use acr_formats::defs::UnitDef;
+    use acr_sim::Pos;
+    use acr_sim::catalog::{Catalog, ObjectType};
+    use acr_sim::formation::Formations;
+    use acr_sim::map::MapGrid;
+
+    use super::*;
+
+    /// Warships come from every idle port but the one kept for the fishing boats; ferries are
+    /// left to the producer the project found.
+    #[test]
+    fn ports_share_warships_and_fishing_boats() {
+        let mut c = Catalog::new();
+        let mut add = |name: &str, extra: &str| {
+            let def = format!("NAME {name}\r\nUSERLC 0 G SHADOW 0 0\r\n#STAND 9 1 0 0\r\nLIFE 500\r\n{extra}[END]\r\n");
+            c.add(ObjectType::from_def(&format!("{name}(EN)"), &UnitDef::parse(def.as_bytes())))
+        };
+        let port =
+            add("Por", "BUILDING\r\nLOCATION 0 0 64 64\r\nBUILDSTAGES 10\r\nPORT #POINT 14 40\r\nUSAGE PORT\r\n");
+        let frigate = add("Fre", "MEDIA WATER\r\nUSAGE FREGAT\r\n");
+        let fisher = add("Fis", "MEDIA WATER\r\nUSAGE FISHER\r\n");
+        let ferry = add("Par", "MEDIA WATER\r\nTRANSPORT\r\nUSAGE PAROM\r\n");
+        let peasant = add("Kri", "PEASANT\r\n");
+        let mut w = World::new(Arc::new(MapGrid::open(1)), Arc::new(c), Arc::new(Formations::default()));
+        let ports: Vec<EntityId> =
+            (0..3).map(|k| w.spawn(port, 1, Pos::from_pixels(2000 + 800 * k, 2000), 0)).collect();
+        w.spawn(port, 0, Pos::from_pixels(2000, 4000), 0);
+        let index = |ids: &[EntityId]| Some(ids.iter().map(|id| id.0 as usize).collect::<Vec<_>>());
+        w.desant.cities[1].fishing_port = Some(ports[1]);
+        assert_eq!(ship_ports(&w, 1, frigate), index(&[ports[0], ports[2]]));
+        assert_eq!(ship_ports(&w, 1, fisher), index(&[ports[1]]));
+        assert_eq!(ship_ports(&w, 1, ferry), None);
+        assert_eq!(ship_ports(&w, 1, peasant), None);
+        w.desant.cities[1].fishing_port = None;
+        assert_eq!(ship_ports(&w, 1, frigate), index(&ports), "no port to keep free");
+        assert_eq!(ship_ports(&w, 1, fisher), index(&[]));
     }
 }
