@@ -784,6 +784,11 @@ A finished building with `TORG` shows the market in the command grid instead of 
 - Map ids are looked up through the nations' `[MEMBERS]` (`MapObjects::set_names`, from the
   catalog): `SpnCoa`, `SpnIro` and `SpnStn` are defined by `SPNRUDCO.MD`, `SPNRUDIR.MD`
   and `SPNRUDST.MD`; by the id's own name they had no picture, icon or definition.
+- Only objects near the view are looked up each frame: `InGame::drawn_rect` grows the view by
+  `SPRITE_REACH` (800 original pixels; the largest picture of the Fight Back data reaches 659
+  from its ground point), and `draw_order` drops what does not meet the output by the frame's box
+  in its chunk headers (`GpFile::frame_rect`). Before, every unit of the map was drawn, and each
+  frame of its walk went into the atlas however far away it was.
 - Sprite frames go into the GPU atlas (2048² pages of 2 bytes per texel) when they are first
   drawn (`SceneAtlas::draws_uploading`), into the free part of the last page. Uploading
   every frame of every loaded pack at the start took 334 pages (2.7 GB) on Miss7F03, more

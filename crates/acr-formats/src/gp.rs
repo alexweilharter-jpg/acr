@@ -206,6 +206,19 @@ impl GpFile {
         &self.data[self.dict.clone()]
     }
 
+    /// The box `(min_x, min_y, max_x, max_y)` (exclusive maximum) of frame `index` from its
+    /// chunk headers, without decoding it: no pixel lies outside. `None` for a frame that
+    /// cannot be read or has no chunk.
+    pub fn frame_rect(&self, index: usize) -> Option<(i32, i32, i32, i32)> {
+        self.frames.get(index)?.as_ref().ok()?.iter().fold(None, |b, h| {
+            let (x, y) = (i32::from(h.x), i32::from(h.y));
+            let (x1, y1) = (x + i32::from(h.width), y + i32::from(h.height));
+            Some(b.map_or((x, y, x1, y1), |(a, c, d, e): (i32, i32, i32, i32)| {
+                (a.min(x), c.min(y), d.max(x1), e.max(y1))
+            }))
+        })
+    }
+
     pub fn decode_frame(&self, index: usize) -> Result<Frame> {
         let headers = self.frames[index].as_ref().map_err(Clone::clone)?;
         let layers =

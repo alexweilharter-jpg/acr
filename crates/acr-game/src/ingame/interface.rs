@@ -2,6 +2,7 @@
 //! keyboard input of the game screen, scrolling, and the overlays drawn over the map
 //! (selection brackets, life bars, the move marker, the selection rectangle).
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -47,11 +48,11 @@ const ON_OUTLINE_DP: f32 = 64.0;
 const OUTLINE_HZ: f64 = 2.0;
 /// A right drag longer than this (map pixels) gives the move a direction (0x4c4dad).
 const DRAG_MIN: i32 = 30;
-/// Colour tables of the building preview (`ShowGPDarkN` / `ShowGPRedN`, loaded at 0x483feb
-/// and 0x4840d1): a free site and a blocked one.
 /// The field preview's fills (RGBA): where a field can grow, where it cannot.
 const FIELD_FREE: [u8; 4] = [70, 255, 70, 255];
 const FIELD_BLOCKED: [u8; 4] = [230, 50, 50, 255];
+/// Colour tables of the building preview (`ShowGPDarkN` / `ShowGPRedN`, loaded at 0x483feb
+/// and 0x4840d1): a free site and a blocked one.
 const PREVIEW_FREE: &str = "0\\AGEW_1W.GRD";
 const PREVIEW_BLOCKED: &str = "0\\AGEW_1R.GRD";
 /// `NRES.DAT [RESTYPES]` names, the text ids of the resources in cost hints (0x606229).
@@ -274,6 +275,11 @@ pub struct State {
     queues: HashMap<EntityId, (usize, i32, i32)>,
     /// Messages to put on the message list once the texts are at hand.
     hints: Vec<Hint>,
+    /// The minimap's fog and the tick it shows.
+    #[allow(clippy::type_complexity)]
+    fog_mask: RefCell<Option<(Option<u64>, Rc<Vec<bool>>)>>,
+    /// `RECTANGLE dx dy w h` by object type, as far as asked for ([`InGame::type_box`]).
+    boxes: RefCell<HashMap<TypeId, [i32; 4]>>,
     /// The optional modern controls (#129).
     pub(super) modern: super::controls::Modern,
 }
@@ -339,6 +345,8 @@ impl Default for State {
             market_buy: None,
             queues: HashMap::new(),
             hints: Vec::new(),
+            fog_mask: RefCell::default(),
+            boxes: RefCell::default(),
             modern: Default::default(),
         }
     }
@@ -1915,12 +1923,20 @@ impl InGame {
     /// A block covers `64 << shift` map pixels; the fog cell at its first 128 pixels decides.
     fn fog_mask(&self) -> Option<Rc<Vec<bool>>> {
         let fog = self.mission.fog()?;
+        // The fog changes with the simulation, the interface asks once per drawn frame.
+        let tick = self.world.as_ref().map(|w| w.tick.0);
+        let mut kept = self.interface.fog_mask.borrow_mut();
+        if let Some((_, mask)) = kept.as_ref().filter(|(t, _)| tick.is_some() && *t == tick) {
+            return Some(mask.clone());
+        }
         let block = 64 << self.shift();
         let n = minimap::FOG_SIDE;
         let mask: Vec<bool> = (0..n * n)
             .map(|i| fog.get((i % n) * block + 64, (i / n) * block + 64) <= acr_sim::fog::MINIMAP_DARK)
             .collect();
-        Some(Rc::new(mask))
+        let mask = Rc::new(mask);
+        *kept = Some((tick, mask.clone()));
+        Some(mask)
     }
 
     /// Puts the production messages on the message list.
@@ -2224,8 +2240,14 @@ impl InGame {
         };
         let objects = self.objects.objects();
         let own = self.own();
+        let [vx0, vy0, vx1, vy1] = self.drawn_rect(self.window_size(), super::SPRITE_REACH);
         // Corpses get neither brackets nor a life bar (0x4bb3b1 skips objects with `Sdoxlo`).
         for u in world.units.iter().filter(|u| u.living() && u.inside_of.is_none()) {
+            let (x, y) = (u.pos.x >> 4, u.pos.y >> 4);
+            // Terrain lifts by up to about 900 pixels: the exact height comes further down.
+            if !(vx0..=vx1).contains(&x) || !(vy0..=vy1.saturating_add(1000)).contains(&(y >> 1)) {
+                continue;
+            }
             let selected = u.owner == own && self.selected.contains(&u.id);
             if !selected && !self.interface.hud.life_bars {
                 continue;
@@ -2235,10 +2257,7 @@ impl InGame {
                 continue;
             }
             let kind = world.catalog.get(u.kind);
-            // `RECTANGLE dx dy w h` (defaults 0, 3, 40, 64; 0x4bad90).
-            let r = objects.definition(&kind.id).and_then(|d| d.get("RECTANGLE"));
-            let [dx, dy, w, h] = [0, 1, 2, 3].map(|i| r.and_then(|c| c.int(i)).unwrap_or([0, 3, 40, 64][i]));
-            let (x, y) = (u.pos.x >> 4, u.pos.y >> 4);
+            let [dx, dy, w, h] = self.type_box(world, u.kind);
             // A model is drawn where its body walks between the sim's ticks: the marks follow it.
             let [ox, oy] = self.three_d.drawn_offset(u.id);
             let x0 = x + ox - w / 2 + dx;
@@ -2595,12 +2614,24 @@ impl InGame {
             .map(|u| u.id)
     }
 
+    /// `RECTANGLE dx dy w h` of an object type (defaults 0, 3, 40, 64; 0x4bad90).
+    fn type_box(&self, world: &acr_sim::World, kind: TypeId) -> [i32; 4] {
+        const DEFAULT: [i32; 4] = [0, 3, 40, 64];
+        if let Some(&b) = self.interface.boxes.borrow().get(&kind) {
+            return b;
+        }
+        let Some(def) = self.objects.objects().definition(&world.catalog.get(kind).id) else { return DEFAULT };
+        let r = def.get("RECTANGLE");
+        let b = [0, 1, 2, 3].map(|i| r.and_then(|c| c.int(i)).unwrap_or(DEFAULT[i]));
+        self.interface.boxes.borrow_mut().insert(kind, b);
+        b
+    }
+
     /// A unit's screen box (0x4bad90) in world screen pixels: `RECTANGLE dx dy w h`
-    /// (defaults 0, 3, 40, 64) above its ground point.
+    /// above its ground point.
     pub(super) fn unit_box(&self, u: &Unit) -> (i32, i32, i32, i32) {
         let (Some(world), Some(terrain)) = (&self.world, &self.terrain) else { return (0, 0, 0, 0) };
-        let r = self.objects.objects().definition(&world.catalog.get(u.kind).id).and_then(|d| d.get("RECTANGLE"));
-        let [dx, dy, w, h] = [0, 1, 2, 3].map(|i| r.and_then(|c| c.int(i)).unwrap_or([0, 3, 40, 64][i]));
+        let [dx, dy, w, h] = self.type_box(world, u.kind);
         let (x, y) = (u.pos.x >> 4, u.pos.y >> 4);
         if self.three_d.orbit().is_some() {
             // The free camera: the box stands at the projected ground point.

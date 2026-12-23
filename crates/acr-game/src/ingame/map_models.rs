@@ -102,7 +102,7 @@ pub fn turn(x: i32, y: i32) -> u8 {
 pub fn sprite_scale(objects: &MapObjects, group: SpriteGroup, index: u16, height_m: f32) -> Option<f32> {
     let list = objects.list(group)?;
     let entry = list.entries.get(usize::from(index))?;
-    let (_, top, _, _) = objects.frame_bounds(&(list.gp_path(), usize::from(index)))?;
+    let (_, top, _, _) = objects.frame_bounds(&(list.gp_path().into(), usize::from(index)))?;
     let tall = (entry.dy - top) as f32 / COS_E;
     (height_m > 0.0 && tall > 0.0).then(|| (tall / (height_m * PIXELS_PER_METRE)).clamp(*FIT.start(), *FIT.end()))
 }
@@ -187,7 +187,7 @@ impl MapModels {
             self.placed.push((model, view3d::model_matrix(ground, view3d::facing_yaw(dir), scale)));
             self.objs.push(k);
             if let Some(list) = sprites.list(o.group) {
-                hidden.insert((list.gp_path(), usize::from(o.index)));
+                hidden.insert((list.gp_path().into(), usize::from(o.index)));
             }
         }
         if sprites_ready && ready.is_empty() {

@@ -102,6 +102,8 @@ pub struct InGame {
     blink_clock: web_time::Instant,
     /// Window position where the left button went down, while it is held.
     drag_from: Option<[f32; 2]>,
+    /// The objects' pictures by animation frame.
+    looks: RefCell<Looks>,
     /// Files to request from the platform; drained by [`InGame::take_requests`].
     requests: RefCell<Vec<String>>,
     /// Sounds to play this frame; drained by [`InGame::take_sound_events`].
@@ -195,6 +197,7 @@ impl InGame {
             selected: Vec::new(),
             blink_clock: web_time::Instant::now(),
             drag_from: None,
+            looks: RefCell::default(),
             requests: RefCell::new(Vec::new()),
             sound_events: Vec::new(),
             last_frames: HashMap::new(),
@@ -625,12 +628,12 @@ impl InGame {
         self.mission.over()
     }
 
-    /// How the mission ended: `Some(true)` won, `Some(false)` lost, `None` not over.
     /// The living soldiers of both sides of a conquest battle.
     pub fn survivors(&self) -> Option<(usize, usize)> {
         self.world.as_ref().map(crate::acr_missions::AcrMission::survivors)
     }
 
+    /// How the mission ended: `Some(true)` won, `Some(false)` lost, `None` not over.
     pub fn mission_result(&self) -> Option<bool> {
         self.mission.ended
     }
@@ -887,7 +890,7 @@ impl InGame {
         self.turn_scrolling(before, window);
         self.want_new_types();
         self.update_models(seconds, window);
-        self.objects.set_dynamic(self.unit_sprites());
+        self.objects.set_dynamic(self.unit_sprites(window));
     }
 
     /// The interface sound `keyword` (`SELECT_SOUND`, `ORDER_SOUND`) of a unit's type,
@@ -928,12 +931,11 @@ impl InGame {
                 log::debug!("animal sound {} of {id} (pan {pan:.2}, volume {volume:.2})", v.attack);
                 events.push(SoundEvent { name: v.attack.to_owned(), pan, volume, at: None });
             }
-            let anim = anim_name(u.anim);
             for c in def.all("SOUND") {
                 let (Some(frame), Some(on), Some(name)) = (c.int(0), c.word(1), c.word(2)) else { continue };
                 // Animation names may carry a variant digit (`#MOTION_L0`).
                 let base = on.trim_end_matches(|ch: char| ch.is_ascii_digit());
-                if frame == u.frame && base.eq_ignore_ascii_case(&anim) {
+                if frame == u.frame && base.eq_ignore_ascii_case(&anim_name(u.anim)) {
                     // Marching feet and death cries count towards their crowd ([`crate::crowd_sounds`]).
                     events.push(SoundEvent { name: name.to_owned(), pan, volume, at: Some(x) });
                 }
@@ -942,8 +944,6 @@ impl InGame {
         self.sound_events.extend(events);
     }
 
-    /// The weapon sounds of the last ticks, and the fires of damaged buildings in view
-    /// (advanced once per tick) with their animation sounds.
     /// `BORN_SOUND` of produced units (0x49fab7, any player) and of the local player's
     /// finished buildings (0x5247c2), at the object like other world sounds: the mill's
     /// creaking wheel, the mines' picks, a soldier's answer.
@@ -1037,6 +1037,8 @@ impl InGame {
         self.sound_events.extend(events);
     }
 
+    /// The weapon sounds of the last ticks, and the fires of damaged buildings in view
+    /// (advanced once per tick) with their animation sounds.
     fn effect_sounds(&mut self, ticks: u32, shots: &[acr_sim::projectile::WeaponSound], window: [f32; 2]) {
         let Some(world) = &self.world else { return };
         let scale = self.camera.scale;
@@ -1081,48 +1083,88 @@ impl InGame {
         }
     }
 
-    /// The simulation's units as sprites in their current animation frame.
-    fn unit_sprites(&self) -> Vec<SceneSprite> {
+    /// The part of the world whose objects may show: `[x0, y0, x1, y1]` in the flat projection
+    /// (`x`, `y / 2` − height), the view grown by `reach`. The free camera sees any part.
+    pub(super) fn drawn_rect(&self, window: [f32; 2], reach: i32) -> [i32; 4] {
+        if self.three_d.orbit().is_some() {
+            return [i32::MIN, i32::MIN, i32::MAX, i32::MAX];
+        }
+        let (c, s) = (&self.camera, self.camera.scale);
+        [
+            c.x as i32 - reach,
+            c.y as i32 - reach,
+            (c.x + window[0] / s) as i32 + reach,
+            (c.y + window[1] / s) as i32 + reach,
+        ]
+    }
+
+    /// The pictures of an object, with the `#WORK` frame of a finished building on top.
+    fn look(&self, world: &World, key: LookKey) -> Option<acr_render::scene::UnitLook> {
+        let objects = self.objects.objects();
+        let id = &world.catalog.get(key.kind).id;
+        let building = world.catalog.get(key.kind).building;
+        let step = if building { 0 } else { key.step };
+        let mut look = objects.animation_look(id, &anim_name(key.anim), key.dir, step, key.sections)?;
+        if key.sections.is_some() {
+            look.parts.extend(objects.work_part(id, key.step));
+        }
+        Some(look)
+    }
+
+    /// The simulation's units near the view as sprites in their current animation frame.
+    fn unit_sprites(&self, window: [f32; 2]) -> Vec<SceneSprite> {
         let (Some(world), Some(terrain), true) = (&self.world, &self.terrain, self.objects.ready()) else {
             return Vec::new();
         };
-        let objects = self.objects.objects();
+        let mut looks = self.looks.borrow_mut();
+        let generation = self.objects.objects().generation();
+        if looks.generation != generation || looks.map.len() > MAX_LOOKS {
+            looks.map.clear();
+            looks.generation = generation;
+        }
+        let looks = &mut looks.map;
         let transparent = self.interface.hud.transparent;
         // The free camera turned by `yaw`: sprites face the camera as they would the
         // original one, by the direction relative to it (#309). Buildings keep theirs.
         let yaw = self.three_d.orbit().map_or(0.0, |o| o.yaw);
         let turn = (yaw * 256.0 / std::f32::consts::TAU).round() as i32 as u8;
-        let mut out = Vec::with_capacity(world.units.len());
+        let [x0, y0, x1, y1] = self.drawn_rect(window, SPRITE_REACH);
+        let near = |x: i32, y: i32| (x0..=x1).contains(&x) && (y0..=y1).contains(&y);
+        let mut out = Vec::new();
         let blink_on = (self.blink_clock.elapsed().as_millis() / 300).is_multiple_of(2);
-        effects::field_sprites(world, &self.objects, self.three_d.active(), &mut out);
+        effects::field_sprites(world, &self.objects, self.three_d.active(), &near, &mut out);
         // Units inside buildings are not drawn (`Hidden`).
         for u in world.units.iter().filter(|u| u.alive && u.inside_of.is_none() && !self.three_d.shows(u.id)) {
-            let kind = world.catalog.get(u.kind);
-            let anim = anim_name(u.anim);
-            let step = if u.building { 0 } else { u.frame.max(0) as usize };
+            let (x, y) = (u.pos.x >> 4, u.pos.y >> 4);
+            let h = terrain.height_at(x, y);
+            if !near(x, (y >> 1) - h) {
+                continue;
+            }
             // A finished building (`Ready`, not dying) adds its `ADDSECTION` frames (0x5099a8).
             let finished = u.building
                 && u.stage >= world.max_stage(u)
                 && !matches!(u.anim, AnimKind::BuildLo(_) | AnimKind::Death | AnimKind::DeathLie(_));
             let sections = finished.then_some(u.stages);
             let dir = if u.building { u.dir } else { u.dir.wrapping_sub(turn) };
-            let Some(mut look) = objects.animation_look(&kind.id, &anim, dir, step, sections) else { continue };
             // On top: the `#WORK` frame of a finished building (0x50927a).
-            if finished {
-                look.parts.extend(objects.work_part(&kind.id, self.effects.work_step(u.id)));
-            }
-            let (x, y) = (u.pos.x >> 4, u.pos.y >> 4);
-            let h = terrain.height_at(x, y);
+            let step = match (u.building, finished) {
+                (true, true) => self.effects.work_step(u.id),
+                (true, false) => 0,
+                _ => u.frame.max(0) as usize,
+            };
+            let key = LookKey { kind: u.kind, anim: u.anim, dir, step, sections };
+            let look = looks.entry(key).or_insert_with(|| self.look(world, key));
+            let Some(look) = look else { continue };
             // The transparency mode (key O) draws buildings with `ShowGPTransparent`; a
             // corpse whose death counter passed 100 is drawn with `ShowGPTransparentLayers`
             // (0x506ed5, options 2 → 0x48e180): it fades soon after it fell.
             let transparent = (transparent && u.building) || u.death > CORPSE_FADE || self.three_d.ghost(u.id);
             // A selected building blinks light, as in the original.
             let bright = u.building && blink_on && self.selected.contains(&u.id);
-            for (frame, (ox, oy), layer, row) in look.parts {
+            for &(ref frame, (ox, oy), layer, row) in &look.parts {
                 let sort = (y >> 1) + row;
                 out.push(SceneSprite {
-                    frame,
+                    frame: frame.clone(),
                     layer,
                     x,
                     y,
@@ -1193,8 +1235,6 @@ impl InGame {
         }
     }
 
-    /// Draws the fog of war prepared by [`InGame::render`] into `pass`, after the world
-    /// overlays and before the interface.
     /// This frame's counts for the performance recorder (`crate::perf`): the 3D ones, the
     /// living units and corpses, the camera and the game speed.
     pub fn perf_counts(&self, c: &mut crate::perf::Counts) {
@@ -1238,6 +1278,8 @@ impl InGame {
         self.mission.hint(bytes, 150);
     }
 
+    /// Draws the fog of war prepared by [`InGame::render`] into `pass`, after the world
+    /// overlays and before the interface.
     pub fn render_fog(&self, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(fog) = &self.fog_renderer {
             fog.render(pass);
@@ -1256,6 +1298,32 @@ impl InGame {
         Some(FogShades::new(&self.camera, window, self.interface.hud.zoom, cell, acr_sim::fog::Fog::shade))
     }
 }
+
+/// What decides an object's pictures: its type, animation, direction and frame (a finished
+/// building's `#WORK` frame), and a finished building's sections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct LookKey {
+    kind: acr_sim::TypeId,
+    anim: AnimKind,
+    dir: u8,
+    step: usize,
+    sections: Option<u16>,
+}
+
+/// The pictures already looked up (the definitions are searched by name each time), valid for
+/// one [`acr_render::scene::MapObjects::generation`].
+#[derive(Default)]
+struct Looks {
+    generation: u64,
+    map: HashMap<LookKey, Option<acr_render::scene::UnitLook>>,
+}
+
+/// More kept pictures than this and they are looked up anew.
+const MAX_LOOKS: usize = 20_000;
+
+/// How far a picture reaches from its object's ground point at most, in original pixels (the
+/// Fight Back data's largest are a house with 659 and a frigate with 445).
+const SPRITE_REACH: i32 = 800;
 
 /// The death counter (`Sdoxlo`) above which a corpse is drawn half transparent (0x506ed5).
 const CORPSE_FADE: u16 = 100;

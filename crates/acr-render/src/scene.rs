@@ -9,6 +9,7 @@
 //! `(x − DX, y / 2 − height − DY)`. See `docs/formats/terrain.md`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use acr_formats::defs::UnitDef;
 use acr_formats::m3d::{M3dMap, SpriteGroup};
@@ -17,8 +18,9 @@ use acr_formats::sprite_list::SpriteList;
 use crate::terrain::{Camera, TerrainData};
 use crate::view3d::View3d;
 
-/// One frame of a sprite pack, by game path and frame index.
-pub type FrameKey = (String, usize);
+/// One frame of a sprite pack, by game path and frame index. The path is shared: every drawn
+/// sprite carries one, each frame.
+pub type FrameKey = (Arc<str>, usize);
 
 /// The zoomed-out view's version of a sprite pack (0x4870ee): every pack loaded from the
 /// root folder has a quarter-size twin `L_Mode\<name>` with the same frames; the trees'
@@ -208,7 +210,7 @@ pub fn animation_look(
         .into_iter()
         .filter_map(|(i, r)| {
             let set = def.sprite(r.sprite)?;
-            let pack = set.gp_path();
+            let pack: Arc<str> = set.gp_path().into();
             // The frames are direction-interleaved: frame `f` of stored direction `d` is
             // `f·dirs + d` (0x506f13).
             let frame = r.frame.max(0) as usize * dirs + d;
@@ -250,7 +252,7 @@ pub fn work_part(
     let refs = def.animation("#WORK")?.frame_refs();
     let r = refs.get(step % refs.len().max(1))?;
     let set = def.sprite(r.sprite)?;
-    let pack = set.gp_path();
+    let pack: Arc<str> = set.gp_path().into();
     let frame = r.frame.max(0) as usize;
     if frame >= frames_in(&pack)? {
         return None;
@@ -286,7 +288,7 @@ pub fn section_parts(
         .filter_map(|s| {
             let (frame, (_, sy)) = s.shown(s.state_in(stages))?;
             let set = def.sprite(s.sprite)?;
-            let pack = set.gp_path();
+            let pack: Arc<str> = set.gp_path().into();
             let frame = usize::from(frame);
             (frame < frames_in(&pack)?).then(|| {
                 ((pack, frame), (set.offset.0 + location.0, set.offset.1 + location.1), Layer::Sorted, location.1 + sy)
@@ -359,9 +361,10 @@ impl Scene {
     ) -> Self {
         let mut missing = HashMap::new();
         let mut sprites = Vec::with_capacity(map.sprites.len() + map.units.len());
+        let packs: HashMap<SpriteGroup, Arc<str>> = lists.iter().map(|(&g, l)| (g, l.gp_path().into())).collect();
         for s in &map.sprites {
-            let (Some(list), Some(entry)) =
-                (lists.get(&s.group), lists.get(&s.group).and_then(|l| l.entries.get(usize::from(s.index))))
+            let (Some(pack), Some(entry)) =
+                (packs.get(&s.group), lists.get(&s.group).and_then(|l| l.entries.get(usize::from(s.index))))
             else {
                 *missing.entry(format!("{:?}", s.group)).or_insert(0) += 1;
                 continue;
@@ -369,7 +372,7 @@ impl Scene {
             let layer = if s.group == SpriteGroup::Trees { Layer::Sorted } else { Layer::Ground };
             let h = terrain.height_at(s.x, s.y);
             sprites.push(SceneSprite {
-                frame: (list.gp_path(), usize::from(s.index)),
+                frame: (pack.clone(), usize::from(s.index)),
                 layer,
                 x: s.x,
                 y: s.y,
@@ -496,6 +499,8 @@ pub struct MapObjects {
     effects_pending: bool,
     /// Older run-length packs (`*.RLC`, see [`rlc_frames`]) by path; `None` while loading.
     rlc: HashMap<String, Option<Vec<acr_formats::Frame>>>,
+    /// Counts the changes that can change a look (files, names), see [`MapObjects::generation`].
+    generation: u64,
 }
 
 /// The frames of an `RLC` pack. Effects whose pixels are all below 32 (`PU3`, `WEXP`) are
@@ -547,6 +552,7 @@ impl MapObjects {
     /// Takes a loaded file (any file; others are ignored) and returns further files to
     /// request.
     pub fn add_file(&mut self, path: &str, bytes: &[u8]) -> Vec<String> {
+        self.generation += 1;
         let mut more = Vec::new();
         let upper = acr_formats::normalize_path(path);
         if path == Self::COMPLEX_LIST {
@@ -616,6 +622,7 @@ impl MapObjects {
 
     /// A requested file could not be read: stop waiting for it.
     pub fn file_failed(&mut self, path: &str) {
+        self.generation += 1;
         if self.packs.remove(path).is_some() || self.rlc.remove(path).is_some() {
             self.missing.insert(path.to_owned());
         }
@@ -650,9 +657,16 @@ impl MapObjects {
     /// catalog). Without them, ids whose name differs from their definition's (the Spanish
     /// coal, iron and stone mines `SpnCoa`, `SpnIro`, `SpnStn`) have no picture.
     pub fn set_names<'a>(&mut self, names: impl IntoIterator<Item = (&'a str, &'a str)>) {
+        self.generation += 1;
         for (id, md) in names {
             self.names.insert(id.to_ascii_uppercase(), md.to_ascii_uppercase());
         }
+    }
+
+    /// Changes whenever a file or the names arrived: looks kept from before
+    /// ([`MapObjects::animation_look`]) may be out of date then.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// A loaded sprite pack.
@@ -721,7 +735,7 @@ impl MapObjects {
         let pack = if self.pack(&gp).is_some() { gp } else { format!("{}.RLC", gp.trim_end_matches(".GP")) };
         let dirs = a.directions.max(1) as usize;
         let frame = r.frame.max(0) as usize * dirs + dir.min(dirs - 1);
-        (frame < self.frame_count(&pack)?).then_some(((pack, frame), set.offset))
+        (frame < self.frame_count(&pack)?).then_some(((pack.into(), frame), set.offset))
     }
 
     /// Requests the packs `map` needs; returns the paths to load. Call when the
@@ -794,7 +808,7 @@ impl MapObjects {
 
     /// An empty atlas; frames are added as they are drawn ([`SceneAtlas::draws_uploading`]).
     pub fn atlas(&self, renderer: &crate::SpriteRenderer, device: &wgpu::Device, queue: &wgpu::Queue) -> SceneAtlas {
-        SceneAtlas { atlas: renderer.upload(device, queue, &[]), index: HashMap::new(), budget: ATLAS_PAGES }
+        SceneAtlas { atlas: renderer.upload(device, queue, &[]), index: FrameIndex::default(), budget: ATLAS_PAGES }
     }
 
     /// Adds those of `frames` that `atlas` lacks and whose pack is loaded, without
@@ -811,7 +825,7 @@ impl MapObjects {
         let mut keys = Vec::new();
         let mut decoded = Vec::new();
         for key in frames {
-            if atlas.index.contains_key(&key) || !seen.insert(key.clone()) {
+            if atlas.index.get(&key.0, key.1).is_some() || !seen.insert(key.clone()) {
                 continue;
             }
             if let Some(frame) = self.decode_one(&key.0, key.1) {
@@ -824,7 +838,9 @@ impl MapObjects {
         }
         let base = atlas.atlas.frame_count();
         renderer.extend(device, queue, &mut atlas.atlas, &decoded);
-        atlas.index.extend(keys.into_iter().enumerate().map(|(i, k)| (k, base + i)));
+        for (i, (pack, frame)) in keys.into_iter().enumerate() {
+            atlas.index.insert(pack, frame, base + i);
+        }
     }
 
     /// The sprite list of a map object group (`TREELIST.LST`, ...), once loaded.
@@ -837,11 +853,39 @@ impl MapObjects {
         self.decode_one(pack, *frame)?.bounds()
     }
 
-    /// The `L_Mode` twin of a frame, if its pack is loaded and has the frame.
-    fn zoom_twin(&self, (pack, frame): &FrameKey) -> Option<FrameKey> {
-        let z = zoom_pack(pack)?;
-        (*frame < self.pack(&z)?.frame_count()).then_some((z, *frame))
+    /// Whether a sprite of `frame` with its origin at `at` (output pixels, `scale` output
+    /// pixels per frame pixel) can show on an output of `size` pixels. True for frames whose
+    /// box is not known.
+    fn on_screen(&self, frame: &FrameKey, mirrored: bool, at: [f32; 2], scale: f32, size: [f32; 2]) -> bool {
+        self.pack(&frame.0)
+            .and_then(|p| p.frame_rect(frame.1))
+            .is_none_or(|rect| rect_on_screen(rect, mirrored, at, scale, size))
     }
+
+    /// The `L_Mode` twin of a pack and its number of frames, if it is loaded.
+    fn zoom_twin(&self, pack: &str) -> Option<(String, usize)> {
+        let z = zoom_pack(pack)?;
+        let frames = self.pack(&z)?.frame_count();
+        Some((z, frames))
+    }
+}
+
+/// Whether the frame box `(x0, y0, x1, y1)` with its origin at `at` meets an output of `size`
+/// pixels; a mirrored frame lies on the other side of its origin. The zoomed-out twins are
+/// rounded their own way, hence a few pixels to spare.
+fn rect_on_screen(
+    (x0, y0, x1, y1): (i32, i32, i32, i32),
+    mirrored: bool,
+    at: [f32; 2],
+    scale: f32,
+    size: [f32; 2],
+) -> bool {
+    const SPARE: f32 = 8.0;
+    let (x0, x1) = if mirrored { (-x1, -x0) } else { (x0, x1) };
+    let meets = |from: i32, to: i32, at: f32, size: f32| {
+        at + to as f32 * scale > -SPARE && at + (from as f32) * scale < size + SPARE
+    };
+    meets(x0, x1, at[0], size[0]) && meets(y0, y1, at[1], size[1])
 }
 
 /// Atlas pages (8 MB each) a [`SceneAtlas`] may fill before it starts over.
@@ -853,11 +897,66 @@ const ATLAS_PAGES: usize = 24;
 /// Once the atlas fills its budget it starts over with the frames drawn at that moment.
 pub struct SceneAtlas {
     pub atlas: crate::SpriteAtlas,
-    index: HashMap<FrameKey, usize>,
+    index: FrameIndex,
     /// Pages after which the atlas starts over: [`ATLAS_PAGES`], or twice what the frames
     /// of one view took after the last start, so a large view does not start over again
     /// and again.
     budget: usize,
+}
+
+/// Where the uploaded frames are: per pack, the atlas frame of each of its frames. A view of
+/// the whole map draws ten thousand trees and stones from a few packs, so the draws look a
+/// pack up once ([`PerPack`]) and then only index its table.
+#[derive(Debug, Default)]
+struct FrameIndex {
+    packs: HashMap<Arc<str>, Vec<Option<usize>>>,
+    len: usize,
+}
+
+impl FrameIndex {
+    fn table(&self, pack: &str) -> &[Option<usize>] {
+        self.packs.get(pack).map_or(&[], Vec::as_slice)
+    }
+
+    fn get(&self, pack: &str, frame: usize) -> Option<usize> {
+        self.table(pack).get(frame).copied().flatten()
+    }
+
+    fn insert(&mut self, pack: Arc<str>, frame: usize, at: usize) {
+        let table = self.packs.entry(pack).or_default();
+        if table.len() <= frame {
+            table.resize(frame + 1, None);
+        }
+        if table[frame].replace(at).is_none() {
+            self.len += 1;
+        }
+    }
+}
+
+/// Values looked up once per pack while going through sprites; neighbours in the draw order
+/// often share their pack.
+struct PerPack<'a, T> {
+    last: Option<(&'a str, usize)>,
+    by_name: HashMap<&'a str, usize>,
+    values: Vec<T>,
+}
+
+impl<'a, T> PerPack<'a, T> {
+    fn new() -> Self {
+        Self { last: None, by_name: HashMap::new(), values: Vec::new() }
+    }
+
+    fn get(&mut self, pack: &'a str, make: impl FnOnce() -> T) -> &T {
+        let i = match self.last {
+            Some((name, i)) if name == pack => i,
+            _ => *self.by_name.entry(pack).or_insert_with(|| {
+                self.values.push(make());
+                self.values.len() - 1
+            }),
+        };
+        self.last = Some((pack, i));
+        &self.values[i]
+    }
 }
 
 /// How sprites sit in the 3D pass ([`SceneAtlas::placed_draws`]): their depth against the
@@ -905,15 +1004,25 @@ impl SceneAtlas {
         zoomed: bool,
         placement: Option<Placement<'_>>,
     ) -> Vec<crate::SpriteDraw> {
-        let order = placed_order(scene, dynamic, camera, size, zoomed, placement);
-        let missing = |index: &HashMap<FrameKey, usize>| -> Vec<FrameKey> {
-            order
-                .iter()
-                .filter_map(|(s, ..)| match zoomed.then(|| assets.zoom_twin(&s.frame)).flatten() {
-                    Some(twin) => (!index.contains_key(&twin)).then_some(twin),
-                    None => (!index.contains_key(&s.frame)).then(|| s.frame.clone()),
-                })
-                .collect()
+        let order = placed_order(scene, dynamic, camera, size, zoomed, placement, Some(assets));
+        let missing = |index: &FrameIndex| -> Vec<FrameKey> {
+            let mut packs = PerPack::new();
+            let mut out = Vec::new();
+            for (s, ..) in &order {
+                let (pack, frame) = (&*s.frame.0, s.frame.1);
+                let (own, twin) = packs.get(pack, || {
+                    let twin = zoomed.then(|| assets.zoom_twin(pack)).flatten();
+                    (index.table(pack), twin.map(|(z, frames)| (index.table(&z), z, frames)))
+                });
+                let (table, name) = match twin {
+                    Some((table, z, frames)) if frame < *frames => (*table, z.as_str()),
+                    _ => (*own, pack),
+                };
+                if table.get(frame).copied().flatten().is_none() {
+                    out.push((name.into(), frame));
+                }
+            }
+            out
         };
         let mut new = missing(&self.index);
         if !new.is_empty() && self.atlas.page_count() >= self.budget {
@@ -922,7 +1031,7 @@ impl SceneAtlas {
             new = missing(&self.index);
             assets.upload_more(renderer, device, queue, self, new);
             self.budget = budget.max(2 * self.atlas.page_count());
-            log::info!("sprite atlas started over: {} frames on {} pages", self.index.len(), self.atlas.page_count());
+            log::info!("sprite atlas started over: {} frames on {} pages", self.index.len, self.atlas.page_count());
         } else if !new.is_empty() {
             assets.upload_more(renderer, device, queue, self, new);
         }
@@ -958,7 +1067,7 @@ impl SceneAtlas {
         zoomed: bool,
         placement: Option<Placement<'_>>,
     ) -> Vec<crate::SpriteDraw> {
-        self.draws_from(placed_order(scene, dynamic, camera, size, zoomed, placement), camera, zoomed, placement)
+        self.draws_from(placed_order(scene, dynamic, camera, size, zoomed, placement, None), camera, zoomed, placement)
     }
 
     fn draws_from(
@@ -969,14 +1078,19 @@ impl SceneAtlas {
         placement: Option<Placement<'_>>,
     ) -> Vec<crate::SpriteDraw> {
         let mut out = Vec::with_capacity(placed.len());
+        let mut packs = PerPack::new();
         for (s, [ax, ay], h) in placed {
+            let (pack, frame) = (&*s.frame.0, s.frame.1);
+            let (own, twin) = packs.get(pack, || {
+                let twin = zoomed.then(|| zoom_pack(pack)).flatten();
+                (self.index.table(pack), twin.map_or(&[][..], |z| self.index.table(&z)))
+            });
+            let at = |table: &[Option<usize>]| table.get(frame).copied().flatten();
             let depth = placement.map_or(0.0, |p| p.depth(s, zoomed, h));
             let fog = placement.and_then(|p| p.fog).map_or(0.0, |f| f(s.x, s.y));
-            let twin =
-                zoomed.then(|| zoom_pack(&s.frame.0)).flatten().and_then(|p| self.index.get(&(p, s.frame.1)).copied());
-            let (frame, x, y, scale) = if let Some(frame) = twin {
+            let (frame, x, y, scale) = if let Some(frame) = at(twin) {
                 (frame, ax + (s.dx >> 2) as f32, ay + ((s.dy + h) >> 2) as f32, 1.0)
-            } else if let Some(&frame) = self.index.get(&s.frame) {
+            } else if let Some(frame) = at(own) {
                 (frame, ax + s.dx as f32 * camera.scale, ay + (s.dy + h) as f32 * camera.scale, camera.scale)
             } else {
                 continue;
@@ -1001,7 +1115,8 @@ impl SceneAtlas {
 
 /// Per sprite in draw order: its ground point on the screen without the sprite offset, and
 /// the ground height the offset `dy` already contains (0 when the anchor is the flat
-/// projection `(x, y / 2)`).
+/// projection `(x, y / 2)`). With `assets` the dynamic sprites outside the output are left
+/// out.
 fn placed_order<'a>(
     scene: &'a Scene,
     dynamic: &'a [SceneSprite],
@@ -1009,10 +1124,11 @@ fn placed_order<'a>(
     size: [f32; 2],
     zoomed: bool,
     placement: Option<Placement<'_>>,
+    assets: Option<&MapObjects>,
 ) -> Vec<(&'a SceneSprite, [f32; 2], i32)> {
     match placement {
         Some(p) if p.view.is_free() => free_order(scene, dynamic, p, size, zoomed),
-        _ => draw_order(scene, dynamic, camera, size, zoomed)
+        _ => draw_order(scene, dynamic, camera, size, zoomed, assets)
             .into_iter()
             .map(|(s, _)| (s, camera.project(s.x, s.y, 0), 0))
             .collect(),
@@ -1050,13 +1166,16 @@ fn free_order<'a>(
 }
 
 /// The visible part of `scene` and the `dynamic` sprites in draw order, with their frame
-/// origin in output pixels (see [`SceneAtlas::draws`]).
+/// origin in output pixels (see [`SceneAtlas::draws`]). With `assets`, dynamic sprites that
+/// cannot show are left out: a unit elsewhere on the map would otherwise put every frame of
+/// its walk into the atlas (decoding them, and filling the pages until it starts over).
 fn draw_order<'a>(
     scene: &'a Scene,
     dynamic: &'a [SceneSprite],
     camera: &Camera,
     size: [f32; 2],
     zoomed: bool,
+    assets: Option<&MapObjects>,
 ) -> Vec<(&'a SceneSprite, [f32; 2])> {
     let mut extra: Vec<(&SceneSprite, [f32; 2])> = dynamic
         .iter()
@@ -1064,6 +1183,7 @@ fn draw_order<'a>(
             let [px, py] = camera.project(s.x, s.y, 0);
             (s, [px + s.dx as f32 * camera.scale, py + s.dy as f32 * camera.scale])
         })
+        .filter(|&(s, at)| assets.is_none_or(|a| a.on_screen(&s.frame, s.mirrored, at, camera.scale, size)))
         .collect();
     extra.sort_by_key(|(s, _)| s.key());
     let key = SceneSprite::key;
@@ -1086,7 +1206,8 @@ fn draw_order<'a>(
 /// objects of `STONLIST` and `HOLELIST` (flat, in list order) and `TREELIST` (sorted by
 /// row), from the twins `L_Mode\Stones`, `L_Mode\Holes` and `L_Mode\Der`.
 fn baked_in_zoom(sprite: &SceneSprite) -> bool {
-    matches!(acr_formats::normalize_path(&sprite.frame.0).as_str(), "STONES.GP" | "HOLES.GP" | "TREES.GP")
+    let pack = sprite.frame.0.trim_start_matches(['\\', '/']);
+    ["STONES.GP", "HOLES.GP", "TREES.GP"].iter().any(|n| pack.eq_ignore_ascii_case(n))
 }
 
 #[cfg(test)]
@@ -1359,9 +1480,27 @@ LOCATION -400 -300 900 700
         };
         assert_eq!(order, vec![5, 10, 20, 30]);
         // Frames drawn as models instead (map objects) are left out.
-        scene.set_hidden(HashSet::from([("A.GP".to_owned(), 0)]));
+        scene.set_hidden(HashSet::from([("A.GP".into(), 0)]));
         let camera = Camera { x: -100.0, y: -100.0, scale: 1.0 };
         assert_eq!(scene.visible(&camera, [800.0, 600.0], 256.0).count(), 0);
+    }
+
+    #[test]
+    fn frames_outside_the_output_are_not_drawn() {
+        // A frame reaching 10 pixels left, 40 up and 20 right of its origin, on 800 × 600.
+        let rect = (-10, -40, 20, 0);
+        let on = |mirrored, at, scale| rect_on_screen(rect, mirrored, at, scale, [800.0, 600.0]);
+        assert!(on(false, [400.0, 300.0], 1.0));
+        // The left edge: 20 pixels to the right of the origin show, mirrored only 10.
+        assert!(on(false, [-25.0, 300.0], 1.0));
+        assert!(!on(true, [-25.0, 300.0], 1.0));
+        assert!(on(false, [-45.0, 300.0], 2.0));
+        assert!(!on(false, [830.0, 300.0], 1.0));
+        assert!(on(true, [825.0, 300.0], 1.0));
+        // Below the output the frame still reaches up into it; above it nothing reaches down.
+        assert!(on(false, [400.0, 630.0], 1.0));
+        assert!(!on(false, [400.0, 650.0], 1.0));
+        assert!(!on(false, [400.0, -10.0], 1.0));
     }
 
     #[test]
@@ -1381,13 +1520,14 @@ LOCATION -400 -300 900 700
         };
         let unit = [named("ENGM18.GP", Layer::Sorted, 20)];
         let camera = Camera { x: -100.0, y: -100.0, scale: 1.0 };
-        let order = |zoomed| -> Vec<(String, i32)> {
-            draw_order(&scene, &unit, &camera, [800.0, 600.0], zoomed)
+        let order = |zoomed| -> Vec<(Arc<str>, i32)> {
+            draw_order(&scene, &unit, &camera, [800.0, 600.0], zoomed, None)
                 .iter()
                 .map(|(s, _)| (s.frame.0.clone(), s.sort))
                 .collect()
         };
-        let names = |o: Vec<(String, i32)>| o.into_iter().map(|(n, s)| format!("{n}{s}")).collect::<Vec<_>>().join(" ");
+        let names =
+            |o: Vec<(Arc<str>, i32)>| o.into_iter().map(|(n, s)| format!("{n}{s}")).collect::<Vec<_>>().join(" ");
         assert_eq!(names(order(false)), "STONES.GP5 ENGCEN.GP6 TREES.GP10 ENGCEN.GP12 ENGM18.GP20 TREES.GP30");
         assert_eq!(names(order(true)), "STONES.GP5 TREES.GP10 TREES.GP30 ENGCEN.GP6 ENGCEN.GP12 ENGM18.GP20");
     }
