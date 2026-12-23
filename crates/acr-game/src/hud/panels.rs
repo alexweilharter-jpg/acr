@@ -269,6 +269,8 @@ impl UnitPanel {
         if same_info && self.built.as_ref().is_some_and(|(_, p)| *p == page) && !stale {
             return;
         }
+        // The same page again (the morale page every 8 seconds) stays scrolled where it is.
+        let same_page = self.built.as_ref().is_some_and(|(i, p)| i.kind == info.kind && *p == page);
         self.built = Some((info.clone(), page));
         self.built_at = Some(web_time::Instant::now());
         let lib = ctx.lib;
@@ -393,7 +395,10 @@ impl UnitPanel {
             }
             _ => {}
         }
-        self.d = d;
+        let old = std::mem::replace(&mut self.d, d);
+        if same_page {
+            self.d.continue_page(old);
+        }
     }
 
     /// The General page (and the price part of PriceUpg for buildings): price, upkeep,
@@ -457,7 +462,7 @@ impl UnitPanel {
         }
         let sb = d.add_scroll_bar(ctx.lib, bx + 218, by + yy0 - 9, INF_Y2 - self.div - 10, over, 0, VSCROLL2, 0);
         if let Kind::ScrollBar(bar) = &mut d.widgets[sb].kind {
-            bar.step = 10;
+            (bar.step, bar.page) = (10, INF_Y2 - self.div - 30);
         }
         for w in &mut d.widgets[first..sb] {
             w.scroll_owner = Some(sb);
@@ -468,7 +473,7 @@ impl UnitPanel {
     /// in a bottom-up 8-bit BMP after a 0x436-byte header, the palette ignored.
     fn update_portrait(&mut self, ctx: &Ctx, info: &UnitInfo, kind: usize, palette: &Palette) {
         let Some((_, frame)) = info.info else {
-            self.portrait = None;
+            (self.portrait, self.portrait_key) = (None, None);
             return;
         };
         let (file, w, h) = PORTRAITS[kind];
@@ -479,7 +484,7 @@ impl UnitPanel {
         }
         ctx.lib.want(&path);
         let Some(bytes) = ctx.lib.bytes(&path) else {
-            self.portrait = None;
+            (self.portrait, self.portrait_key) = (None, None);
             if !ctx.lib.settled(&path) {
                 self.built = None;
             }
@@ -503,6 +508,15 @@ impl UnitPanel {
 
     pub fn release(&mut self) {
         self.d.release();
+    }
+
+    /// The mouse wheel over the panel scrolls its page.
+    pub fn wheel(&mut self, notches: f32) {
+        self.d.wheel_page(notches);
+    }
+
+    pub fn tick(&mut self, seconds: f64) {
+        self.d.tick(seconds);
     }
 
     /// Left press inside the panel column.
@@ -831,6 +845,19 @@ impl GamePanel {
         }
     }
 
+    /// The mouse wheel over the panel scrolls its page.
+    pub fn wheel(&mut self, notches: f32) {
+        if let Some(d) = &mut self.d {
+            d.wheel_page(notches);
+        }
+    }
+
+    pub fn tick(&mut self, seconds: f64) {
+        if let Some(d) = &mut self.d {
+            d.tick(seconds);
+        }
+    }
+
     /// How far the page is scrolled down (`0x1100b5c`): the scroll bar's position while it
     /// is shown.
     pub fn scroll(&mut self, ctx: &Ctx) -> i32 {
@@ -839,6 +866,10 @@ impl GamePanel {
             let (x, y, len) = PAGE_SCROLL;
             d.add_scroll_bar(ctx.lib, x, y, len, 1, 0, VSCROLL2, 0);
             d.widgets[0].visible = false;
+            // As the unit panel's pages: one pixel per arrow click would take forever.
+            if let Kind::ScrollBar(bar) = &mut d.widgets[0].kind {
+                (bar.step, bar.page) = (10, len - 20);
+            }
             d
         });
         match &d.widgets[0] {

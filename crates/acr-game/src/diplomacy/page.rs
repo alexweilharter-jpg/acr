@@ -33,6 +33,14 @@ struct PageBox {
     elements: Vec<Element>,
 }
 
+impl PageBox {
+    /// Whether a canvas point is in the box's outer rectangle.
+    fn contains(&self, p: [f32; 2]) -> bool {
+        let [x0, y0, x1, y1] = self.outer.map(|v| v as f32);
+        p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1
+    }
+}
+
 /// Settings of `#def_sbox` (0x1000c0bb) and `#def_scroll` (0x1000c4d1).
 struct SboxStyle {
     /// Insets left, top, right, bottom (n9..n12).
@@ -252,6 +260,13 @@ impl Page {
         }
     }
 
+    /// The mouse wheel at canvas point `p` scrolls the box there.
+    pub fn wheel(&mut self, p: [f32; 2], notches: f32) {
+        if let Some(b) = self.boxes.iter_mut().find(|b| b.scroll.is_some() && b.contains(p)) {
+            b.dialog.wheel_page(notches);
+        }
+    }
+
     /// Time passes: scroll bars and a due `#time` request.
     pub fn update(&mut self, seconds: f64) -> Option<Vec<u8>> {
         for b in &mut self.boxes {
@@ -321,7 +336,6 @@ fn update_scroll(b: &mut PageBox) {
         bar.max = if overflow { bottom - b.inner[3] + 10 } else { 0 };
         bar.pos = bar.pos.clamp(0, bar.max);
     }
-    let _ = b.outer;
 }
 
 /// The `{...}` groups of a command argument; `{}` is one empty command.

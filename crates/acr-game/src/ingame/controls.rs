@@ -357,8 +357,15 @@ impl InGame {
     }
 
     /// The mouse wheel over the map: zoom in (positive) or out about the cursor. Not in the
-    /// zoomed-out view of key L, which has its own scale.
+    /// zoomed-out view of key L, which has its own scale. Over an open side panel (keys U
+    /// and I) or the diplomacy page it scrolls that page.
     pub fn wheel(&mut self, lines: f32) {
+        if let Some(at) = self.cursor {
+            let p = self.canvas_point(at);
+            if self.interface.hud.wheel(p, lines) || self.diplomacy.wheel(p, lines) {
+                return;
+            }
+        }
         if !self.modern() || self.interface.hud.zoom || lines == 0.0 {
             return;
         }

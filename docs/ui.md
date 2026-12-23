@@ -1259,8 +1259,8 @@ Deviations:
   `LF|LW_new|open&req1.txt` of `LF_Server.dll`.
 - An unknown `%NAME` would be y = 0 (an absolute screen y) in the original. ACR continues
   below the box's last element.
-- The scroll bar's `shrink` (arrows 5 px shorter) is not applied; there is no mouse wheel,
-  as in the original.
+- The scroll bar's `shrink` (arrows 5 px shorter) is not applied. The mouse wheel scrolls the
+  page (the original ignores it).
 - `ACR_DIP_PAGE=<file.cml>` (native) shows a page file at the start, for layout checks.
 ### Side panels (keys U and I, `0x1100a74`)
 

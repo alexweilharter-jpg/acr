@@ -77,7 +77,8 @@ plain Shift + click. In the original, Ctrl changes nothing about
 selection, so the modern scheme only takes Ctrl + left *drag* (a rectangle selection in the
 original) for panning. Ctrl + right click keeps its meaning (no repair order). A drag only
 pans once the cursor has moved more than 4 pixels. Over the interface (minimap, icons,
-panels) the left button works as always, also with Ctrl. The wheel does nothing in the
+panels) the left button works as always, also with Ctrl. Over an open side panel (keys U and I)
+or the diplomacy page the wheel scrolls that page, with the classic controls too. The wheel does nothing in the
 4× zoomed-out view of key L; leaving that view returns to the wheel's zoom.
 
 ## Keys

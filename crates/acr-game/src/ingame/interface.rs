@@ -2200,6 +2200,7 @@ impl InGame {
         };
         self.interface.cursor.set(frame);
         self.interface.cursor.tick(f64::from(seconds));
+        self.interface.hud.tick(f64::from(seconds));
         let c = &self.interface.cursor;
         let cursor = Some((c.frame, c.hotspot()));
         let mut layers = vec![(self.world_canvas(), self.world_overlays(ctx))];

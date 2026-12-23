@@ -128,6 +128,17 @@ impl DipPanel {
         self.open && panel(self.screen).contains(p)
     }
 
+    /// The mouse wheel at canvas point `p` scrolls the page (the original ignores the
+    /// wheel). False beside the panel.
+    pub fn wheel(&mut self, p: [f32; 2], notches: f32) -> bool {
+        if self.covers(p)
+            && let Some(page) = &mut self.page
+        {
+            page.wheel(p, notches);
+        }
+        self.covers(p)
+    }
+
     pub fn mouse_moved(&mut self, p: [f32; 2]) {
         if let Some(page) = &mut self.page {
             page.mouse_moved(p);

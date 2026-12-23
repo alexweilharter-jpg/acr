@@ -1171,6 +1171,26 @@ impl Hud {
         HudEvent::None
     }
 
+    /// Time passes: the panels' scroll arrows repeat while they are held.
+    pub fn tick(&mut self, seconds: f64) {
+        self.unit_panel.tick(seconds);
+        self.game_panel.tick(seconds);
+    }
+
+    /// The mouse wheel at canvas point `p` over an open side panel scrolls its page (the
+    /// original ignores the wheel). False elsewhere: there it zooms the map.
+    pub fn wheel(&mut self, p: [f32; 2], notches: f32) -> bool {
+        if self.panel == Panel::None || !panels::covers(self.panel_point(p)) {
+            return false;
+        }
+        match self.panel {
+            Panel::Unit => self.unit_panel.wheel(notches),
+            Panel::Game => self.game_panel.wheel(notches),
+            Panel::None => {}
+        }
+        true
+    }
+
     /// Right button at canvas point `p`: an icon's right-click command, or an order to a
     /// point of the minimap.
     pub fn right_press(&mut self, ctx: &Ctx, view: &View, p: [f32; 2]) -> HudEvent {

@@ -321,6 +321,8 @@ pub struct Dialog {
     /// pieces of strips).
     random: Vec<i16>,
     hover_variant: u32,
+    /// The part of a wheel notch not yet turned into a row (touchpads send small parts).
+    wheel_rest: f32,
 }
 
 impl Dialog {
@@ -1027,7 +1029,7 @@ impl Dialog {
     /// The original widgets ignore the wheel; this is a convenience.
     pub fn wheel(&mut self, notches: f32) {
         let Some(p) = self.mouse else { return };
-        let rows = -notches.round() as i32;
+        let rows = self.wheel_rows(notches);
         let target = self.widgets.iter().find_map(|w| match &w.kind {
             Kind::ListBox(l) if w.rect.contains(p) => l.scroll,
             Kind::TextViewer(t) if w.rect.contains(p) => t.scroll,
@@ -1049,6 +1051,48 @@ impl Dialog {
             {
                 bar.pos = (bar.pos + rows * bar.step.max(1)).clamp(0, bar.max.max(0));
             }
+        }
+        self.sync_scrolls();
+    }
+
+    /// The whole rows of `notches` and what earlier ones left over, positive downwards.
+    fn wheel_rows(&mut self, notches: f32) -> i32 {
+        if self.wheel_rest * notches > 0.0 {
+            self.wheel_rest = 0.0; // the direction changed
+        }
+        self.wheel_rest -= notches;
+        let rows = self.wheel_rest.trunc();
+        self.wheel_rest -= rows;
+        rows as i32
+    }
+
+    /// The first visible scroll bar (a page with one).
+    fn page_bar(&mut self) -> Option<&mut ScrollBar> {
+        self.widgets.iter_mut().filter(|w| w.visible).find_map(|w| match &mut w.kind {
+            Kind::ScrollBar(bar) => Some(bar),
+            _ => None,
+        })
+    }
+
+    /// Takes over how far `old`, the same page before it was built again, was scrolled, and
+    /// the mouse on it.
+    pub fn continue_page(&mut self, mut old: Dialog) {
+        (self.mouse, self.held, self.now) = (old.mouse, old.held, old.now);
+        // A text sets its bar's range here.
+        self.sync_scrolls();
+        if let (Some(old), Some(bar)) = (old.page_bar(), self.page_bar()) {
+            bar.pos = old.pos.clamp(0, bar.max.max(0));
+            (bar.drag, bar.held, bar.last_repeat) = (old.drag, old.held, old.last_repeat);
+        }
+        self.sync_scrolls();
+    }
+
+    /// Mouse wheel over a page with one scroll bar (the side panels): moves the bar by a
+    /// text row, or about two lines of a page, per notch, wherever the mouse is on the page.
+    pub fn wheel_page(&mut self, notches: f32) {
+        let rows = self.wheel_rows(notches);
+        if let Some(bar) = self.page_bar() {
+            bar.pos = (bar.pos + rows * UNITS_PER_ROW).clamp(0, bar.max.max(0));
         }
         self.sync_scrolls();
     }
@@ -1798,8 +1842,28 @@ mod tests {
         }
         d.mouse = Some([12.0, 12.0]);
         d.wheel(1.0);
-        let Kind::ScrollBar(b) = &d.widgets[bar].kind else { unreachable!() };
-        assert_eq!(b.pos, 20);
+        let pos = |d: &Dialog| match &d.widgets[bar].kind {
+            Kind::ScrollBar(b) => b.pos,
+            _ => unreachable!(),
+        };
+        assert_eq!(pos(&d), 20);
+        // A touchpad's parts of a notch add up (the row now lies at 20..30).
+        d.mouse = Some([12.0, 22.0]);
+        for _ in 0..4 {
+            d.wheel(-0.25);
+        }
+        assert_eq!(pos(&d), 30);
+        // A page with one bar scrolls from anywhere on it, within its range.
+        d.mouse = None;
+        d.wheel_page(-1.0);
+        assert_eq!(pos(&d), 62);
+        d.wheel_page(-9.0);
+        assert_eq!(pos(&d), 100);
+        // Built again, the page stays where it was, as far as it still reaches.
+        let mut again = Dialog::default();
+        again.add_scroll_bar(&lib(), 200, 0, 78, 90, 0, "A.GP", 0);
+        again.continue_page(d);
+        assert_eq!(pos(&again), 90);
     }
 
     #[test]

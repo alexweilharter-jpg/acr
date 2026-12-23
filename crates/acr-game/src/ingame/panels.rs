@@ -233,6 +233,40 @@ impl InGame {
         out
     }
 
+    /// A player's name; without one the local player has the profile's name and a computer
+    /// player that of its nation (`TEXT\NATIONS.TXT`).
+    fn player_name(&self, ctx: &Ctx, p: &crate::ui::setup::PlayerSetup) -> Vec<u8> {
+        const KEYS: [&str; 20] = [
+            "#MAY",
+            "#SPAIN",
+            "#ENGLAND",
+            "#FRANCE",
+            "#USA",
+            "#INCAS",
+            "#ACTEC",
+            "#PUEBLO",
+            "#DELAVAR",
+            "#HURONI",
+            "#IROKEZ",
+            "#SIU",
+            "#NEUTRAL",
+            "#TESCOCO",
+            "#NEW",
+            "#HAIDA",
+            "#RUSSIA",
+            "#GERMANY",
+            "#HOLAND",
+            "#PORTUGAL",
+        ];
+        if !p.name.is_empty() {
+            p.name.clone()
+        } else if p.color == self.own() {
+            ctx.profile.borrow().name.clone()
+        } else {
+            KEYS.get(p.nation).map(|k| ctx.texts.get(k).to_vec()).unwrap_or_default()
+        }
+    }
+
     /// The clock and the players by score over the minimap (0x4c0a40). In a mission only
     /// the clock: the other players have no names there (as on the forces page).
     pub(super) fn minimap_scores(&self, ctx: &Ctx) -> Option<hud::MinimapScores> {
@@ -252,45 +286,11 @@ impl InGame {
         let clock = printf_d(ctx.texts.get(id), &args);
         let mut rows = Vec::new();
         if !matches!(self.setup.kind, crate::ui::GameKind::Mission(_)) {
-            // Unnamed players: the local one by the profile's name, the computer's by nation
-            // (`TEXT\NATIONS.TXT`).
-            const KEYS: [&str; 20] = [
-                "#MAY",
-                "#SPAIN",
-                "#ENGLAND",
-                "#FRANCE",
-                "#USA",
-                "#INCAS",
-                "#ACTEC",
-                "#PUEBLO",
-                "#DELAVAR",
-                "#HURONI",
-                "#IROKEZ",
-                "#SIU",
-                "#NEUTRAL",
-                "#TESCOCO",
-                "#NEW",
-                "#HAIDA",
-                "#RUSSIA",
-                "#GERMANY",
-                "#HOLAND",
-                "#PORTUGAL",
-            ];
-            let own = self.own();
             let mut players: Vec<(u8, Vec<u8>)> = self
                 .setup
                 .players
                 .iter()
-                .map(|p| {
-                    let name = if !p.name.is_empty() {
-                        p.name.clone()
-                    } else if p.color == own {
-                        ctx.profile.borrow().name.clone()
-                    } else {
-                        KEYS.get(p.nation).map(|k| ctx.texts.get(k).to_vec()).unwrap_or_default()
-                    };
-                    (p.color, name)
-                })
+                .map(|p| (p.color, self.player_name(ctx, p)))
                 .filter(|p| self.stats.present[usize::from(p.0.min(7))])
                 .collect();
             let score = |n: u8| self.stats.score[usize::from(n.min(7))];
@@ -315,7 +315,7 @@ impl InGame {
                 .setup
                 .players
                 .iter()
-                .map(|p| (p.color, p.name.clone(), p.team))
+                .map(|p| (p.color, self.player_name(ctx, p), p.team))
                 .filter(|p| self.stats.present[usize::from(p.0.min(7))])
                 .collect(),
             crate::ui::GameKind::Mission(_) => vec![(own, ctx.profile.borrow().name.clone(), 0)],
