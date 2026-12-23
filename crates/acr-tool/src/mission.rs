@@ -184,7 +184,7 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     let mut ended = false;
     // The slowest ticks (scripts, AI and simulation), for hitches the average hides.
     let mut slowest: Vec<(std::time::Duration, u64, String)> = Vec::new();
-    acr_sim::prof::record(true);
+    acr_sim::prof::enable(true);
     let mut over_frame = 0u32;
     for _ in 0..ticks {
         let tick_start = Instant::now();
@@ -262,6 +262,10 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         scripts.instructions(),
         scripts.state().calls.total()
     );
+    let mut parts = acr_sim::prof::take();
+    parts.sort_by_key(|p| std::cmp::Reverse(p.1));
+    let parts: Vec<_> = parts.iter().take(12).map(|(name, n, _)| format!("{name} {:.2}s", *n as f64 / 1e9)).collect();
+    println!("time: {}", parts.join(", "));
     println!("slowest ticks ({over_frame} of 16 ms or more):");
     for (took, tick, parts) in &slowest {
         println!("  {:.1} ms @ {tick}: {parts}", took.as_secs_f64() * 1e3);

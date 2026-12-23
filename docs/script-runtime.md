@@ -344,7 +344,8 @@ The original saves less, through `GetDataForSave`/`SetSaveData` and the register
   of being dispatched to SEH `__except` blocks; none of the DLLs relies on that so far.
 * **Performance**: the AI DLLs are debug builds and call `CleanGroup` for every group of every
   area, thousands of times a tick, so the interpreter is the largest part of a tick with
-  computer players. Running by blocks made a two-AI random map (4000 ticks) 2.3 times as fast.
+  computer players. Running by blocks made a two-AI random map (4000 ticks) 2.3 times as fast;
+  blocks that go on through calls, returns and untaken jumps took another third off.
   `acr mission-run` prints the slowest ticks with the parts (`acr_sim::prof`) they spent their
   time in, the most called functions, and the state hash every 1000 ticks to compare two builds.
 * **Wild pointers**: a handle at an unmapped address counts as no handle. `May.dll` looks up the

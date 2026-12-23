@@ -1623,6 +1623,8 @@ pub struct SpacingIndex {
     pub max_radius: i32,
     /// Positions of the holes (`SpriteGroup::Holes`), which block building sites.
     pub holes: Vec<(i32, i32)>,
+    /// The entries with a spacing radius (deposits), which block building sites.
+    pub wide: Vec<(i32, i32, i32)>,
 }
 
 impl SpacingIndex {
@@ -1646,11 +1648,14 @@ impl SpacingIndex {
     fn add(&mut self, k: usize, (x, y, r): (i32, i32, i32)) {
         self.cells.insert(x, y, k);
         self.max_radius = self.max_radius.max(r);
+        if r > 0 {
+            self.wide.push((x, y, r));
+        }
     }
 
-    /// Whether `f` holds for an index into [`World::spacing`] of an entry in the 128 px
-    /// cells at most `n` cells from the cell of `(x, y)` (px).
-    pub fn any_near(&self, x: i32, y: i32, n: i32, f: impl FnMut(usize) -> bool) -> bool {
+    /// Whether `f(index, x, y)` holds for an entry of [`World::spacing`] in the 128 px cells at
+    /// most `n` cells from the cell of `(x, y)` (px).
+    pub fn any_near(&self, x: i32, y: i32, n: i32, f: impl FnMut(usize, i32, i32) -> bool) -> bool {
         self.cells.any_near(x, y, n, f)
     }
 }

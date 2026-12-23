@@ -36,7 +36,11 @@ fn kind() -> ObjChar {
 fn shapes() -> SpriteShapes {
     let mut s = SpriteShapes::default();
     let names = ["AG1".to_string(), "ST1".to_string()];
-    let kinds = |n: &[String]| SpriteKinds { chars: n.iter().map(|_| kind()).collect(), names: n.to_vec() };
+    let kinds = |n: &[String]| SpriteKinds {
+        chars: n.iter().map(|_| kind()).collect(),
+        names: n.to_vec(),
+        ..Default::default()
+    };
     s.kinds.insert(SpriteGroup::Trees, kinds(&names[..1]));
     s.kinds.insert(SpriteGroup::Stones, kinds(&names[1..]));
     s.work.insert(SpriteGroup::Trees, vec![Some((WOOD, 4, 30))]);

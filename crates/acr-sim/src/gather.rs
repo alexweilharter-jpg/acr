@@ -145,7 +145,7 @@ pub fn find(w: &mut World, x: i32, y: i32, kind: u8) -> Option<usize> {
 /// Calls `f` with the distance and source number of the fields and carcasses that supply `kind`
 /// in ring `r` of 128 px cells around `(x, y)`, in no particular order.
 fn sprites_in_ring(w: &World, x: i32, y: i32, kind: u8, r: i32, mut f: impl FnMut(i32, usize)) {
-    w.sprite_cells.in_ring(&w.sprites, x, y, r, |k| {
+    w.sprite_cells.in_ring(&w.sprites, x, y, r, |k, _, _| {
         let s = &w.sprites[k];
         if !s.removed && w.sprite_char(s).and_then(|c| c.res_type) == Some(kind) {
             f(norma(s.x - x, s.y - y), SPRITES + k);
@@ -221,7 +221,7 @@ pub fn determine(w: &World, x: i32, y: i32) -> Option<u8> {
     // scans them in list order and keeps the first of equal distance, so ties go to the
     // lower index; a sprite still has to be nearer than the map source.
     let mut sprite: Option<(i32, usize, u8)> = None;
-    w.sprite_cells.any_near(&w.sprites, x, y, 1, |k| {
+    w.sprite_cells.any_near(&w.sprites, x, y, 1, |k, _, _| {
         let s = &w.sprites[k];
         if !s.removed
             && let Some(kind) = w.sprite_char(s).and_then(|c| c.res_type)

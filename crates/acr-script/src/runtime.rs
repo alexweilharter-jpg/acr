@@ -319,12 +319,18 @@ impl Machine {
         loop {
             let eip = self.cpu.eip;
             if eip.wrapping_sub(THUNK_BASE) < THUNK_AREA {
+                // Most stops are game calls, which leave the flags alone.
+                let called = self.host_call(host, eip);
+                if let Ok(true) = called {
+                    continue;
+                }
                 lazy.settle(&mut self.cpu.eflags);
+                called?;
                 match eip {
                     RETURN_SENTINEL => return Ok(()),
                     seh::SEH_RETURN => self.seh_return()?,
                     seh::UNWIND_RETURN => self.unwind_return()?,
-                    _ => self.dispatch(host, eip)?,
+                    _ => self.dispatch(eip)?,
                 }
                 continue;
             }
@@ -345,50 +351,63 @@ impl Machine {
         }
     }
 
-    /// Runs the import bound to the thunk at `eip` and returns to the caller.
-    fn dispatch(&mut self, host: &mut dyn Host, eip: u32) -> Result<()> {
-        let index = ((eip - THUNK_BASE) / THUNK_STRIDE) as usize;
-        let Some(thunk) =
-            self.process.thunks.get_mut(index).filter(|_| (eip - THUNK_BASE).is_multiple_of(THUNK_STRIDE))
-        else {
+    /// The number of the import whose thunk is at `eip`.
+    fn thunk_index(eip: u32) -> Option<usize> {
+        let at = eip.wrapping_sub(THUNK_BASE);
+        at.is_multiple_of(THUNK_STRIDE).then_some((at / THUNK_STRIDE) as usize)
+    }
+
+    /// Runs the game function bound to the thunk at `eip` and returns to the caller; false if
+    /// the thunk belongs to something else.
+    fn host_call(&mut self, host: &mut dyn Host, eip: u32) -> Result<bool> {
+        let thunk = Self::thunk_index(eip).and_then(|i| self.process.thunks.get_mut(i));
+        let Some(thunk) = thunk.filter(|t| matches!(t.binding, Binding::Host)) else { return Ok(false) };
+        let esp = self.cpu.esp();
+        let ret = self.mem.read_u32(esp)?;
+        let eax = host.call(&mut HostCall {
+            dll: &thunk.dll,
+            name: &thunk.name,
+            cpu: &mut self.cpu,
+            mem: &mut self.mem,
+            heap: &mut self.process.heap,
+            memo: &mut thunk.memo,
+        })?;
+        self.return_to(ret, esp + 4, eax);
+        Ok(true)
+    }
+
+    /// Runs the system function bound to the thunk at `eip` and returns to the caller.
+    fn dispatch(&mut self, eip: u32) -> Result<()> {
+        let Some(thunk) = Self::thunk_index(eip).and_then(|i| self.process.thunks.get(i)) else {
             return Err(Error::Cpu { exception: Exception::Fault(Fault { addr: eip }), eip });
+        };
+        let Binding::Shim(shim) = thunk.binding else {
+            return Err(Error::UnknownImport { dll: thunk.dll.clone(), name: thunk.name.clone() });
         };
         let esp = self.cpu.esp();
         let ret = self.mem.read_u32(esp)?;
-        let (eax, pop) = match thunk.binding {
-            Binding::Shim(shim) if matches!(shim.name, "RaiseException" | "RtlUnwind") => {
-                *self.process.calls.entry(shim.name).or_default() += 1;
-                // Exception dispatch transfers control itself (see `seh`).
-                return if shim.name == "RaiseException" { self.raise_exception() } else { self.rtl_unwind() };
-            }
-            Binding::Shim(shim) => {
-                let mut args = [0u32; 8];
-                for (i, a) in args.iter_mut().enumerate().take(usize::from(shim.args)) {
-                    *a = self.mem.read_u32(esp + 4 + 4 * i as u32)?;
-                }
-                *self.process.calls.entry(shim.name).or_default() += 1;
-                let mut ctx = Ctx { p: &mut self.process, mem: &mut self.mem, image: &self.image };
-                ((shim.f)(&mut ctx, &args[..usize::from(shim.args)])?, 4 * u32::from(shim.args))
-            }
-            Binding::Host => {
-                let mut call = HostCall {
-                    dll: &thunk.dll,
-                    name: &thunk.name,
-                    cpu: &mut self.cpu,
-                    mem: &mut self.mem,
-                    heap: &mut self.process.heap,
-                    memo: &mut thunk.memo,
-                };
-                (host.call(&mut call)?, 0)
-            }
-            Binding::Missing => {
-                return Err(Error::UnknownImport { dll: thunk.dll.clone(), name: thunk.name.clone() });
-            }
-        };
-        self.cpu.regs[usize::from(reg::EAX)] = eax;
-        self.cpu.regs[usize::from(reg::ESP)] = esp + 4 + pop;
-        self.cpu.eip = ret;
+        *self.process.calls.entry(shim.name).or_default() += 1;
+        match shim.name {
+            // Exception dispatch transfers control itself (see `seh`).
+            "RaiseException" => return self.raise_exception(),
+            "RtlUnwind" => return self.rtl_unwind(),
+            _ => {}
+        }
+        let n = usize::from(shim.args);
+        let mut args = [0u32; 8];
+        for (i, a) in args[..n].iter_mut().enumerate() {
+            *a = self.mem.read_u32(esp + 4 + 4 * i as u32)?;
+        }
+        let mut ctx = Ctx { p: &mut self.process, mem: &mut self.mem, image: &self.image };
+        let eax = (shim.f)(&mut ctx, &args[..n])?;
+        self.return_to(ret, esp + 4 + 4 * n as u32, eax);
         Ok(())
+    }
+
+    fn return_to(&mut self, eip: u32, esp: u32, eax: u32) {
+        self.cpu.regs[usize::from(reg::EAX)] = eax;
+        self.cpu.regs[usize::from(reg::ESP)] = esp;
+        self.cpu.eip = eip;
     }
 
     /// Name of the import whose thunk is `addr`, if any.

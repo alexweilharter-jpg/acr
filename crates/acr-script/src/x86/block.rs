@@ -1,10 +1,12 @@
-//! Basic blocks: straight runs of instructions in a form that executes quickly.
+//! Blocks: runs of instructions in a form that executes quickly.
 //!
 //! The AI DLLs run up to a few hundred thousand instructions a tick, and nearly all of them
 //! are a few plain 32-bit forms (`mov` with a stack slot, `cmp`, `jcc`, `push`, `call`). A
-//! [`BlockCache`] translates each run of code once, up to and including its first branch, into
-//! [`Fast`] operations with resolved operands; every other instruction stays as a decoded
-//! [`Insn`] and goes through [`Cpu::execute`]. Flags are kept as the last operation and its
+//! [`BlockCache`] translates each run of code once into [`Fast`] operations with resolved operands;
+//! every other instruction stays as a decoded [`Insn`] and goes through [`Cpu::execute`]. A block
+//! follows the likely way: into called functions and back again, along jumps, and past
+//! conditional branches, which leave it when they are taken (debug builds call `__chkesp`, three
+//! instructions, after every API call). Flags are kept as the last operation and its
 //! operands ([`Lazy`]) and worked out only when an instruction reads them.
 //!
 //! The results are exactly those of executing the instructions one by one (the tests compare
@@ -159,17 +161,24 @@ enum Fast {
         ea: Ea,
         v: u32,
     },
-    /// Branches end a block; `next` is the address behind it.
+    /// Leaves the block if the condition holds.
     Jcc {
         c: Cond,
         target: u32,
-        next: u32,
     },
+    /// The last operation of a block, going on at `target`.
     Jmp {
         target: u32,
     },
+    /// A jump the block follows.
+    Follow,
+    /// The last operation of a block; `next` is the address behind it.
     Call {
         target: u32,
+        next: u32,
+    },
+    /// A call the block follows.
+    FollowCall {
         next: u32,
     },
     /// `call [ea]`: the imports.
@@ -179,6 +188,11 @@ enum Fast {
     },
     Ret {
         extra: u32,
+    },
+    /// The return of a [`Fast::FollowCall`]: leaves the block unless it leads to `to`.
+    FollowRet {
+        extra: u32,
+        to: u32,
     },
     /// Anything else: [`Cpu::execute`] on this entry of [`BlockCache::insns`].
     Slow {
@@ -235,7 +249,7 @@ impl Fast {
             (Op::Test, Operand::Reg(d), Operand::Reg(s)) => Self::ArithRegReg { op: Arith::Test, d, s },
             (Op::Test, Operand::Reg(d), Operand::Imm(v)) => Self::ArithRegImm { op: Arith::Test, d, v },
             (Op::Test, Operand::Mem(m), Operand::Imm(v)) => Self::CheckMemImm { op: Arith::Test, ea: Ea::new(&m)?, v },
-            (Op::Jcc(c), _, Operand::Imm(target)) => Self::Jcc { c, target, next },
+            (Op::Jcc(c), _, Operand::Imm(target)) => Self::Jcc { c, target },
             (Op::Jmp, _, Operand::Imm(target)) => Self::Jmp { target },
             (Op::Call, _, Operand::Imm(target)) => Self::Call { target, next },
             (Op::Call, _, Operand::Mem(m)) => Self::CallMem { ea: Ea::new(&m)?, next },
@@ -245,7 +259,16 @@ impl Fast {
     }
 }
 
-/// True if execution may continue somewhere else than behind the instruction.
+/// How a block goes on after an operation.
+enum Flow {
+    Next,
+    /// Out of the block; `eip` is set.
+    Leave,
+    Fail(Exception),
+}
+
+/// True if execution may continue somewhere else than behind the instruction (a conditional jump
+/// with a fast form aside, which leaves the block by itself).
 fn branches(op: Op) -> bool {
     matches!(
         op,
@@ -322,8 +345,8 @@ const SIGN: u32 = 1 << 31;
 struct Block {
     start: u32,
     len: u32,
-    /// The address behind a block that does not end with a branch.
-    next: Option<u32>,
+    /// Where a block that does not end with a branch goes on.
+    next: u32,
 }
 
 /// The translated blocks of one code range.
@@ -367,26 +390,49 @@ impl BlockCache {
     fn translate(&mut self, eip: u32, mut decode: impl FnMut(u32) -> Option<Insn>) -> Option<Block> {
         let start = self.ops.len();
         let mut at = eip;
-        let mut branched = false;
-        while !branched
+        // Where the calls followed so far return to.
+        let mut returns = Vec::new();
+        let (base, size) = (self.base, self.slot.len());
+        let inside = |at: u32| (at.wrapping_sub(base) as usize) < size;
+        let mut ended = false;
+        while !ended
             && self.ops.len() - start < MAX_BLOCK
-            && (at.wrapping_sub(self.base) as usize) < self.slot.len()
+            && inside(at)
             && let Some(insn) = decode(at)
         {
-            let op = Fast::new(&insn, at).unwrap_or_else(|| {
-                self.insns.push(insn);
-                Fast::Slow { insn: self.insns.len() as u32 - 1 }
-            });
+            let mut next = at.wrapping_add(u32::from(insn.len));
+            let op = match Fast::new(&insn, at) {
+                Some(op @ Fast::Jcc { .. }) => op,
+                // Jumps back are loops: following one would only unroll it.
+                Some(Fast::Jmp { target }) if target > at && inside(target) => {
+                    next = target;
+                    Fast::Follow
+                }
+                Some(Fast::Call { target, next: back }) if inside(target) => {
+                    returns.push(back);
+                    next = target;
+                    Fast::FollowCall { next: back }
+                }
+                Some(Fast::Ret { extra }) if let Some(to) = returns.pop() => {
+                    next = to;
+                    Fast::FollowRet { extra, to }
+                }
+                fast => {
+                    ended = branches(insn.op);
+                    fast.unwrap_or_else(|| {
+                        self.insns.push(insn);
+                        Fast::Slow { insn: self.insns.len() as u32 - 1 }
+                    })
+                }
+            };
             self.ops.push(op);
             self.at.push(at);
-            branched = branches(insn.op);
-            at = at.wrapping_add(u32::from(insn.len));
+            at = next;
         }
         if self.ops.len() == start {
             return None;
         }
-        let len = (self.ops.len() - start) as u32;
-        let block = Block { start: start as u32, len, next: (!branched).then_some(at) };
+        let block = Block { start: start as u32, len: (self.ops.len() - start) as u32, next: at };
         self.blocks.push(block);
         self.slot[eip.wrapping_sub(self.base) as usize] = self.blocks.len() as u32;
         Some(block)
@@ -409,92 +455,132 @@ impl BlockCache {
     ) -> Option<Result<(), Exception>> {
         let block = self.find(cpu.eip, |at| decode(mem, at))?;
         let range = block.start as usize..(block.start + block.len) as usize;
-        for (n, op) in self.ops[range.clone()].iter().enumerate() {
-            let done = match *op {
-                Fast::Slow { insn } => {
-                    lazy.settle(&mut cpu.eflags);
-                    cpu.eip = self.at[range.start + n];
-                    cpu.execute(mem, &self.insns[insn as usize])
+        let at = &self.at[range.clone()];
+        for (n, op) in self.ops[range].iter().enumerate() {
+            match op.run(cpu, mem, lazy, &self.insns, || at[n]) {
+                Flow::Next => {}
+                Flow::Leave => {
+                    *steps += n as u64 + 1;
+                    return Some(Ok(()));
                 }
-                _ => op.run(cpu, mem, lazy),
-            };
-            if let Err(e) = done {
-                cpu.eip = self.at[range.start + n];
-                lazy.settle(&mut cpu.eflags);
-                *steps += n as u64;
-                return Some(Err(e));
+                Flow::Fail(e) => {
+                    cpu.eip = at[n];
+                    lazy.settle(&mut cpu.eflags);
+                    *steps += n as u64;
+                    return Some(Err(e));
+                }
             }
         }
-        if let Some(next) = block.next {
-            cpu.eip = next;
-        }
+        cpu.eip = block.next;
         *steps += u64::from(block.len);
         Some(Ok(()))
     }
 }
 
+/// The value, or out of [`Fast::run`] with the fault.
+macro_rules! ok {
+    ($access:expr) => {
+        match $access {
+            Ok(v) => v,
+            Err(e) => return Flow::Fail(e.into()),
+        }
+    };
+}
+
 impl Fast {
-    /// Executes the operation; only branches change `eip`.
+    /// Executes the operation; `at` gives its address. `eip` changes only with [`Flow::Leave`].
     #[inline(always)]
-    fn run(self, cpu: &mut Cpu, mem: &mut Memory, lazy: &mut Lazy) -> Result<(), Exception> {
+    fn run(self, cpu: &mut Cpu, mem: &mut Memory, lazy: &mut Lazy, insns: &[Insn], at: impl FnOnce() -> u32) -> Flow {
         // Register numbers come from three-bit fields; the mask only drops the bounds check.
         let i = |r: u8| usize::from(r & 7);
         const ESP: usize = reg::ESP as usize;
         match self {
             Self::MovRegReg { d, s } => cpu.regs[i(d)] = cpu.regs[i(s)],
             Self::MovRegImm { d, v } => cpu.regs[i(d)] = v,
-            Self::LoadBase { d, base, disp } => cpu.regs[i(d)] = mem.read_u32(cpu.regs[i(base)].wrapping_add(disp))?,
-            Self::Load { d, ea } => cpu.regs[i(d)] = mem.read_u32(ea.addr(&cpu.regs))?,
+            Self::LoadBase { d, base, disp } => {
+                cpu.regs[i(d)] = ok!(mem.read_u32(cpu.regs[i(base)].wrapping_add(disp)))
+            }
+            Self::Load { d, ea } => cpu.regs[i(d)] = ok!(mem.read_u32(ea.addr(&cpu.regs))),
             Self::Load16 { d, ea } => {
-                let v = mem.read_u16(ea.addr(&cpu.regs))?;
+                let v = ok!(mem.read_u16(ea.addr(&cpu.regs)));
                 let slot = &mut cpu.regs[i(d)];
                 *slot = (*slot & 0xFFFF_0000) | u32::from(v);
             }
-            Self::StoreBase { base, s, disp } => mem.write_u32(cpu.regs[i(base)].wrapping_add(disp), cpu.regs[i(s)])?,
-            Self::Store { s, ea } => mem.write_u32(ea.addr(&cpu.regs), cpu.regs[i(s)])?,
-            Self::Store16 { s, ea } => mem.write_u16(ea.addr(&cpu.regs), cpu.regs[i(s)] as u16)?,
-            Self::StoreImm { ea, v } => mem.write_u32(ea.addr(&cpu.regs), v)?,
+            Self::StoreBase { base, s, disp } => {
+                ok!(mem.write_u32(cpu.regs[i(base)].wrapping_add(disp), cpu.regs[i(s)]))
+            }
+            Self::Store { s, ea } => ok!(mem.write_u32(ea.addr(&cpu.regs), cpu.regs[i(s)])),
+            Self::Store16 { s, ea } => ok!(mem.write_u16(ea.addr(&cpu.regs), cpu.regs[i(s)] as u16)),
+            Self::StoreImm { ea, v } => ok!(mem.write_u32(ea.addr(&cpu.regs), v)),
             Self::Lea { d, ea } => cpu.regs[i(d)] = ea.addr(&cpu.regs),
-            Self::PushReg { s } => push(cpu, mem, cpu.regs[i(s)])?,
-            Self::PushImm { v } => push(cpu, mem, v)?,
+            Self::PushReg { s } => ok!(push(cpu, mem, cpu.regs[i(s)])),
+            Self::PushImm { v } => ok!(push(cpu, mem, v)),
             Self::PopReg { d } => {
-                let v = mem.read_u32(cpu.regs[ESP])?;
+                let v = ok!(mem.read_u32(cpu.regs[ESP]));
                 cpu.regs[ESP] = cpu.regs[ESP].wrapping_add(4);
                 cpu.regs[i(d)] = v;
             }
             Self::ArithRegReg { op, d, s } => arith(cpu, lazy, op, d, cpu.regs[i(s)]),
             Self::ArithRegImm { op, d, v } => arith(cpu, lazy, op, d, v),
             Self::ArithRegMem { op, d, ea } => {
-                let v = mem.read_u32(ea.addr(&cpu.regs))?;
+                let v = ok!(mem.read_u32(ea.addr(&cpu.regs)));
                 arith(cpu, lazy, op, d, v);
             }
             Self::CheckMemImm { op, ea, v } => {
-                let a = mem.read_u32(ea.addr(&cpu.regs))?;
+                let a = ok!(mem.read_u32(ea.addr(&cpu.regs)));
                 *lazy = if op == Arith::Cmp {
                     Lazy { kind: LazyKind::Sub, a, b: v, r: a.wrapping_sub(v) }
                 } else {
                     Lazy { kind: LazyKind::Logic, a, b: v, r: a & v }
                 };
             }
-            Self::Jcc { c, target, next } => cpu.eip = if lazy.cond(cpu, c) { target } else { next },
-            Self::Jmp { target } => cpu.eip = target,
-            Self::Call { target, next } => {
-                push(cpu, mem, next)?;
+            Self::Jcc { c, target } => {
+                if lazy.cond(cpu, c) {
+                    cpu.eip = target;
+                    return Flow::Leave;
+                }
+            }
+            Self::Follow => {}
+            Self::FollowCall { next } => ok!(push(cpu, mem, next)),
+            Self::FollowRet { extra, to } => {
+                let back = ok!(mem.read_u32(cpu.regs[ESP]));
+                cpu.regs[ESP] = cpu.regs[ESP].wrapping_add(4).wrapping_add(extra);
+                if back != to {
+                    cpu.eip = back;
+                    return Flow::Leave;
+                }
+            }
+            Self::Jmp { target } => {
                 cpu.eip = target;
+                return Flow::Leave;
+            }
+            Self::Call { target, next } => {
+                ok!(push(cpu, mem, next));
+                cpu.eip = target;
+                return Flow::Leave;
             }
             Self::CallMem { ea, next } => {
-                let target = mem.read_u32(ea.addr(&cpu.regs))?;
-                push(cpu, mem, next)?;
+                let target = ok!(mem.read_u32(ea.addr(&cpu.regs)));
+                ok!(push(cpu, mem, next));
                 cpu.eip = target;
+                return Flow::Leave;
             }
             Self::Ret { extra } => {
-                let to = mem.read_u32(cpu.regs[ESP])?;
+                cpu.eip = ok!(mem.read_u32(cpu.regs[ESP]));
                 cpu.regs[ESP] = cpu.regs[ESP].wrapping_add(4).wrapping_add(extra);
-                cpu.eip = to;
+                return Flow::Leave;
             }
-            Self::Slow { .. } => unreachable!("run by the block"),
+            Self::Slow { insn } => {
+                lazy.settle(&mut cpu.eflags);
+                let insn = &insns[insn as usize];
+                cpu.eip = at();
+                ok!(cpu.execute(mem, insn));
+                if branches(insn.op) {
+                    return Flow::Leave;
+                }
+            }
         }
-        Ok(())
+        Flow::Next
     }
 }
 
@@ -652,6 +738,12 @@ mod tests {
                 22 => {
                     code.extend([0xC1, 0xC0 | self.pick(&[0u8, 1, 4, 5, 7]) << 3 | r, self.byte() & 31]);
                 }
+                // Calls and jumps forward, returns: with a call before it a return is often its own.
+                23 => {
+                    code.push(self.pick(&[0xE8, 0xE8, 0xE9]));
+                    code.extend(self.below(24).to_le_bytes());
+                }
+                24 | 25 => code.push(0xC3),
                 // A short jump forward, usually into the middle of what follows.
                 _ => code.extend([0x70 | (self.byte() & 15), self.below(12) as u8]),
             }

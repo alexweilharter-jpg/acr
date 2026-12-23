@@ -43,6 +43,8 @@ pub struct ObjChar {
 pub struct SpriteKinds {
     pub chars: Vec<ObjChar>,
     pub names: Vec<String>,
+    /// The largest `list_radius` of a deposit.
+    pub deposit_radius: i32,
 }
 
 impl SpriteKinds {
@@ -54,7 +56,7 @@ impl SpriteKinds {
             }
             names.iter().position(|x| x.eq_ignore_ascii_case(n)).map(|i| i as u16)
         };
-        let chars = names
+        let chars: Vec<ObjChar> = names
             .iter()
             .enumerate()
             .map(|(i, n)| {
@@ -77,7 +79,8 @@ impl SpriteKinds {
                 }
             })
             .collect();
-        Self { chars, names }
+        let deposit_radius = chars.iter().filter(|c| c.deposit).map(|c| c.list_radius).max().unwrap_or(0).max(0);
+        Self { chars, names, deposit_radius }
     }
 
     pub fn find(&self, name: &str) -> Option<u16> {
@@ -151,35 +154,42 @@ impl SpriteCells {
         self.len = self.len.max(sprites.len());
     }
 
-    /// Whether `f` holds for the index of a sprite in the 128 px cells at most `n` cells from
+    /// Whether `f(index, x, y)` holds for a sprite in the 128 px cells at most `n` cells from
     /// the cell of `(x, y)` (px); a removed one may be among them.
-    pub fn any_near(&self, sprites: &[ResSprite], x: i32, y: i32, n: i32, mut f: impl FnMut(usize) -> bool) -> bool {
+    pub fn any_near(
+        &self,
+        sprites: &[ResSprite],
+        x: i32,
+        y: i32,
+        n: i32,
+        mut f: impl FnMut(usize, i32, i32) -> bool,
+    ) -> bool {
         let len = self.len.min(sprites.len());
-        if self.cells.as_ref().is_some_and(|c| c.any_near(x, y, n, |k| k < len && f(k))) {
+        if self.cells.as_ref().is_some_and(|c| c.any_near(x, y, n, |k, sx, sy| k < len && f(k, sx, sy))) {
             return true;
         }
         let (cx, cy) = (x >> 7, y >> 7);
         (len..sprites.len()).any(|k| {
             let s = &sprites[k];
-            ((s.x >> 7) - cx).abs() <= n && ((s.y >> 7) - cy).abs() <= n && f(k)
+            ((s.x >> 7) - cx).abs() <= n && ((s.y >> 7) - cy).abs() <= n && f(k, s.x, s.y)
         })
     }
 
-    /// Calls `f` with the indices of the sprites in ring `r` of 128 px cells around the cell of
+    /// Calls `f(index, x, y)` for the sprites in ring `r` of 128 px cells around the cell of
     /// `(x, y)` (px) in no particular order; a removed one may be among them.
-    pub fn in_ring(&self, sprites: &[ResSprite], x: i32, y: i32, r: i32, mut f: impl FnMut(usize)) {
+    pub fn in_ring(&self, sprites: &[ResSprite], x: i32, y: i32, r: i32, mut f: impl FnMut(usize, i32, i32)) {
         let len = self.len.min(sprites.len());
         if let Some(cells) = &self.cells {
-            cells.in_ring(x, y, r, |k| {
+            cells.in_ring(x, y, r, |k, sx, sy| {
                 if k < len {
-                    f(k);
+                    f(k, sx, sy);
                 }
             });
         }
         let (cx, cy) = (x >> 7, y >> 7);
         for (k, s) in sprites.iter().enumerate().skip(len) {
             if ((s.x >> 7) - cx).abs().max(((s.y >> 7) - cy).abs()) == r {
-                f(k);
+                f(k, s.x, s.y);
             }
         }
     }
@@ -238,18 +248,23 @@ pub fn perform_work(w: &mut World, k: usize, amount: i32) -> i32 {
 /// have one) in the 128 px cells around.
 fn spaced(w: &World, x: i32, y: i32, r: i32) -> bool {
     let rx = (r >> 7) + 1;
-    // Both lists through their cell indices (the same sprites as a scan of the cells).
-    let blocks = |ox: i32, oy: i32, r2: i32| norma(ox - x, oy - y) < r2 + r;
-    if w.spacing_index.any_near(x, y, rx, |k| {
-        let (ox, oy, r2) = w.spacing[k];
-        blocks(ox, oy, r2)
-    }) {
-        return false;
-    }
-    !w.sprite_cells.any_near(&w.sprites, x, y, rx, |k| {
+    // Both lists through their cell indices (the same sprites as a scan of the cells). The fields
+    // come first: most spots around a mill are taken by one.
+    let deposits = w.sprite_kinds.0.deposit_radius.max(w.sprite_kinds.1.deposit_radius);
+    let taken = w.sprite_cells.any_near(&w.sprites, x, y, rx, |k, ox, oy| {
+        let d = norma(ox - x, oy - y);
+        if d >= r + deposits {
+            return false;
+        }
         let s = &w.sprites[k];
-        !s.removed && blocks(s.x, s.y, w.sprite_char(s).filter(|c| c.deposit).map_or(0, |c| c.list_radius))
-    })
+        !s.removed && d < r + w.sprite_char(s).filter(|c| c.deposit).map_or(0, |c| c.list_radius)
+    });
+    let widest = w.spacing_index.max_radius;
+    !taken
+        && !w.spacing_index.any_near(x, y, rx, |k, ox, oy| {
+            let d = norma(ox - x, oy - y);
+            d < r + widest && d < r + w.spacing[k].2
+        })
 }
 
 /// The diamond snap of a sprite position to a grid of `g` px (0x514fea).

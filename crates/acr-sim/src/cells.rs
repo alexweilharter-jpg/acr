@@ -4,14 +4,19 @@
 //! [`crate::sprite::SpriteCells`]).
 
 use serde::{Deserialize, Serialize};
-/// Keys (list indices) by the 128 px cell of their point.
+
+/// A point `(x, y)` (px) and its key.
+type Entry = (i32, i32, u32);
+
+/// Points and their keys (list indices) by 128 px cell. The points lie in the cells, so that a
+/// search reads the lists only for the few keys that are near enough.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CellGrid {
     cols: i32,
     rows: i32,
-    cells: Vec<Vec<u32>>,
-    /// Keys whose point lies outside the grid, with their cell: every query checks them.
-    outside: Vec<(i32, i32, u32)>,
+    cells: Vec<Vec<Entry>>,
+    /// Points outside the grid: every query checks them.
+    outside: Vec<Entry>,
 }
 
 impl CellGrid {
@@ -24,9 +29,9 @@ impl CellGrid {
     pub fn insert(&mut self, x: i32, y: i32, key: usize) {
         let (cx, cy) = (x >> 7, y >> 7);
         if (0..self.cols).contains(&cx) && (0..self.rows).contains(&cy) {
-            self.cells[(cx + cy * self.cols) as usize].push(key as u32);
+            self.cells[(cx + cy * self.cols) as usize].push((x, y, key as u32));
         } else {
-            self.outside.push((cx, cy, key as u32));
+            self.outside.push((x, y, key as u32));
         }
     }
 
@@ -34,33 +39,42 @@ impl CellGrid {
     pub fn remove(&mut self, x: i32, y: i32, key: usize) {
         let (cx, cy) = (x >> 7, y >> 7);
         if (0..self.cols).contains(&cx) && (0..self.rows).contains(&cy) {
-            self.cells[(cx + cy * self.cols) as usize].retain(|&k| k != key as u32);
+            self.cells[(cx + cy * self.cols) as usize].retain(|e| e.2 != key as u32);
         } else {
-            self.outside.retain(|&(_, _, k)| k != key as u32);
+            self.outside.retain(|e| e.2 != key as u32);
         }
     }
 
-    /// Calls `f` with the keys in the cells at most `n` cells from the cell of `(x, y)` (px)
-    /// until it returns true, and returns whether it did.
-    pub fn any_near(&self, x: i32, y: i32, n: i32, mut f: impl FnMut(usize) -> bool) -> bool {
+    /// Calls `f(key, x, y)` for the points in the cells at most `n` cells from the cell of
+    /// `(x, y)` (px) until it returns true, and returns whether it did. The cell itself comes
+    /// first: what is in the way of a spot is mostly next to it.
+    pub fn any_near(&self, x: i32, y: i32, n: i32, mut f: impl FnMut(usize, i32, i32) -> bool) -> bool {
         let (cx, cy) = (x >> 7, y >> 7);
+        let mut any = |list: &[Entry]| list.iter().any(|&(px, py, k)| f(k as usize, px, py));
+        let own = (n >= 0 && (0..self.cols).contains(&cx) && (0..self.rows).contains(&cy))
+            .then(|| (cx + cy * self.cols) as usize);
+        if own.is_some_and(|own| any(&self.cells[own])) {
+            return true;
+        }
         let (x0, x1) = ((cx - n).max(0), (cx + n).min(self.cols - 1));
         if x0 <= x1 {
             for gy in (cy - n).max(0)..=(cy + n).min(self.rows - 1) {
                 let row = (gy * self.cols) as usize;
-                for cell in &self.cells[row + x0 as usize..=row + x1 as usize] {
-                    if cell.iter().any(|&k| f(k as usize)) {
+                for cell in row + x0 as usize..=row + x1 as usize {
+                    if Some(cell) != own && any(&self.cells[cell]) {
                         return true;
                     }
                 }
             }
         }
-        self.outside.iter().any(|&(ox, oy, k)| (ox - cx).abs() <= n && (oy - cy).abs() <= n && f(k as usize))
+        self.outside
+            .iter()
+            .any(|&(px, py, k)| ((px >> 7) - cx).abs() <= n && ((py >> 7) - cy).abs() <= n && f(k as usize, px, py))
     }
 
-    /// Calls `f` with the keys in the cells exactly `r` cells (the larger of columns and rows)
-    /// from the cell of `(x, y)` (px).
-    pub fn in_ring(&self, x: i32, y: i32, r: i32, mut f: impl FnMut(usize)) {
+    /// Calls `f(key, x, y)` for the points in the cells exactly `r` cells (the larger of columns
+    /// and rows) from the cell of `(x, y)` (px).
+    pub fn in_ring(&self, x: i32, y: i32, r: i32, mut f: impl FnMut(usize, i32, i32)) {
         let (cx, cy) = (x >> 7, y >> 7);
         for gy in (cy - r).max(0)..=(cy + r).min(self.rows - 1) {
             // Whole rows at the top and the bottom, else the two ends.
@@ -68,14 +82,14 @@ impl CellGrid {
             let mut gx = cx - r;
             while gx <= cx + r {
                 if (0..self.cols).contains(&gx) {
-                    self.cells[(gx + gy * self.cols) as usize].iter().for_each(|&k| f(k as usize));
+                    self.cells[(gx + gy * self.cols) as usize].iter().for_each(|&(px, py, k)| f(k as usize, px, py));
                 }
                 gx += step.max(1);
             }
         }
-        for &(ox, oy, k) in &self.outside {
-            if (ox - cx).abs().max((oy - cy).abs()) == r {
-                f(k as usize);
+        for &(px, py, k) in &self.outside {
+            if ((px >> 7) - cx).abs().max(((py >> 7) - cy).abs()) == r {
+                f(k as usize, px, py);
             }
         }
     }
@@ -95,7 +109,8 @@ mod tests {
         }
         for &(x, y, n) in &[(0, 0, 1), (500, 500, 2), (1023, 1023, 1), (-100, 1200, 3), (700, 40, 0)] {
             let mut got = Vec::new();
-            grid.any_near(x, y, n, |k| {
+            grid.any_near(x, y, n, |k, px, py| {
+                assert_eq!((px, py), points[k]);
                 got.push(k);
                 false
             });
@@ -107,7 +122,10 @@ mod tests {
             let mut rings = Vec::new();
             for r in 0..=n {
                 let before = rings.len();
-                grid.in_ring(x, y, r, |k| rings.push(k));
+                grid.in_ring(x, y, r, |k, px, py| {
+                    assert_eq!((px, py), points[k]);
+                    rings.push(k);
+                });
                 let at = |k: usize| {
                     let (px, py) = points[k];
                     ((px >> 7) - (x >> 7)).abs().max(((py >> 7) - (y >> 7)).abs())
@@ -121,7 +139,7 @@ mod tests {
             grid.remove(x, y, k);
         }
         let mut left = Vec::new();
-        grid.any_near(500, 500, 99, |k| {
+        grid.any_near(500, 500, 99, |k, _, _| {
             left.push(k);
             false
         });

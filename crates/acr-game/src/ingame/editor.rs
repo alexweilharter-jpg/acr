@@ -1755,7 +1755,7 @@ mod tests {
                 list_radius: 0,
             })
             .collect();
-        SpriteKinds { chars, names: names.iter().map(|n| (*n).to_owned()).collect() }
+        SpriteKinds { chars, names: names.iter().map(|n| (*n).to_owned()).collect(), ..Default::default() }
     }
 
     /// A world with two trees (a wood source and a bush) and three stones (a rock, a rock and

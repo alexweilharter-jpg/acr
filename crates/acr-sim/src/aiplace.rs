@@ -15,7 +15,7 @@ use crate::TypeId;
 use crate::catalog::{ObjectType, usage};
 use crate::fixed::Pos;
 use crate::trig::norma;
-use crate::world::{EntityId, World};
+use crate::world::{EntityId, Unit, World};
 use serde::{Deserialize, Serialize};
 
 /// `InfoMap` bits.
@@ -538,9 +538,41 @@ fn mark_unusable(w: &mut World, usage_: u8, (x, y): (i32, i32)) {
     }
 }
 
+/// The bar `(x0, y0, x1, y1)` turned by 45°: centre and half sizes.
+fn turned((x0, y0, x1, y1): (i32, i32, i32, i32)) -> (i32, i32, i32, i32) {
+    let (n0x, n0y, n1x, n1y) = (x0 + y0, y0 - x0, x1 + y1, y1 - x1);
+    ((n0x + n1x) >> 1, (n0y + n1y) >> 1, (n1x - n0x).abs() >> 1, (n1y - n0y).abs() >> 1)
+}
+
+/// The objects that can block a building of nation `k` (1/16 px). ACR gathers them once for all
+/// the spots of a search ([`smart_creation`] tests up to 317).
+struct InWay {
+    enemies: Vec<(i32, i32)>,
+    mines: Vec<(i32, i32)>,
+    /// The turned `BUILDBAR`s of the buildings.
+    bars: Vec<(i32, i32, i32, i32)>,
+}
+
+impl InWay {
+    fn new(w: &World, k: u8) -> Self {
+        let mask = w.nation_mask[usize::from(k) & 7];
+        let enemy = |u: &&Unit| u.living() && u.nmask & mask == 0 && u.owner != 7;
+        let buildings = || w.units.iter().filter(|u| u.building).map(|u| (u.pos, w.catalog.get(u.kind)));
+        Self {
+            enemies: w.units.iter().filter(enemy).map(|u| (u.pos.x, u.pos.y)).collect(),
+            mines: buildings().filter(|(_, t)| t.economy.producer.is_some()).map(|(p, _)| (p.x, p.y)).collect(),
+            bars: buildings()
+                .map(|(p, t)| (p, t.build_bar))
+                .filter(|(_, (x0, y0, x1, y1))| x0 != x1 || y0 != y1)
+                .map(|(p, (x0, y0, x1, y1))| turned((p.x + x0 * 16, p.y + y0 * 16, p.x + x1 * 16, p.y + y1 * 16)))
+                .collect(),
+        }
+    }
+}
+
 /// `CheckCreationAbility` (0x513b2c), building branch: the site test at `(x, y)` (1/16 px);
 /// mines snap to the deposit.
-fn site_ok(w: &World, k: u8, t: &ObjectType, mut x: i32, mut y: i32) -> Option<(i32, i32)> {
+fn site_ok(w: &World, in_way: &InWay, t: &ObjectType, mut x: i32, mut y: i32) -> Option<(i32, i32)> {
     let msx = w.map.land.width >> 1;
     if (x >> 9) <= 0 || (y >> 9) <= 0 || (x >> 9) >= msx || (y >> 9) >= msx {
         return None;
@@ -566,35 +598,27 @@ fn site_ok(w: &World, k: u8, t: &ObjectType, mut x: i32, mut y: i32) -> Option<(
         let (px, py, rp) = (xc >> 4, yc >> 4, r >> 4);
         // Trees, carcasses, animations and stones without a deposit never block; holes block
         // at their position, deposits with their radius.
-        // ACR: the static objects through the cell index (`norma` is at least the larger
-        // axis distance, so the cells within `rp + max_radius` hold every candidate).
+        // ACR: only those of the static objects, in lists of their own.
         let index = &w.spacing_index;
-        let hole = index.holes.iter().any(|&(hx, hy)| norma(hx - px, hy - py) < rp);
-        let reach = (rp + index.max_radius).max(0) / 128 + 1;
-        if hole
-            || index.any_near(px, py, reach, |k| {
-                let (sx, sy, sr) = w.spacing[k];
-                sr > 0 && norma(sx - px, sy - py) < rp + sr
-            })
+        if index.holes.iter().any(|&(hx, hy)| norma(hx - px, hy - py) < rp)
+            || index.wide.iter().any(|&(sx, sy, sr)| norma(sx - px, sy - py) < rp + sr)
         {
             return None;
         }
         let near = rp - 240;
         if near > 0
-            && w.sprite_cells.any_near(&w.sprites, px, py, near / 128 + 1, |k| {
-                let s = &w.sprites[k];
-                s.group == acr_formats::m3d::SpriteGroup::Complex && !s.removed && norma(s.x - px, s.y - py) < near
+            && w.sprite_cells.any_near(&w.sprites, px, py, near / 128 + 1, |k, sx, sy| {
+                norma(sx - px, sy - py) < near && {
+                    let s = &w.sprites[k];
+                    s.group == acr_formats::m3d::SpriteGroup::Complex && !s.removed
+                }
             })
         {
             return None;
         }
     }
     // CheckMonstersInArea (0x5133bc): enemy objects.
-    let mask = w.nation_mask[usize::from(k) & 7];
-    if w.units
-        .iter()
-        .any(|u| u.living() && u.nmask & mask == 0 && u.owner != 7 && norma(u.pos.x - xc, u.pos.y - yc) < r)
-    {
+    if in_way.enemies.iter().any(|&(ux, uy)| norma(ux - xc, uy - yc) < r) {
         return None;
     }
     // CheckBuildingsInArea (0x512e73).
@@ -603,30 +627,13 @@ fn site_ok(w: &World, k: u8, t: &ObjectType, mut x: i32, mut y: i32) -> Option<(
     if rect.0 != rect.2 || rect.1 != rect.3 {
         if mine {
             let (mx, my) = ((rect.0 + rect.2) >> 1, (rect.1 + rect.3) >> 1);
-            if w.units.iter().any(|u| {
-                u.building
-                    && w.catalog.get(u.kind).economy.producer.is_some()
-                    && norma(u.pos.x - mx, u.pos.y - my) < 0x780
-            }) {
+            if in_way.mines.iter().any(|&(ux, uy)| norma(ux - mx, uy - my) < 0x780) {
                 return None;
             }
         } else {
-            let rot = |(x0, y0, x1, y1): (i32, i32, i32, i32)| {
-                let (n0x, n0y, n1x, n1y) = (x0 + y0, y0 - x0, x1 + y1, y1 - x1);
-                ((n0x + n1x) >> 1, (n0y + n1y) >> 1, (n1x - n0x).abs() >> 1, (n1y - n0y).abs() >> 1)
-            };
-            let (cx, cy, rx, ry) = rot(rect);
-            for u in w.units.iter().filter(|u| u.building) {
-                let bt = w.catalog.get(u.kind);
-                let (a0, b0, a1, b1) = bt.build_bar;
-                if a0 == a1 && b0 == b1 {
-                    continue;
-                }
-                let (bcx, bcy, brx, bry) =
-                    rot((u.pos.x + a0 * 16, u.pos.y + b0 * 16, u.pos.x + a1 * 16, u.pos.y + b1 * 16));
-                if (bcx - cx).abs() < brx + rx && (bcy - cy).abs() < bry + ry {
-                    return None;
-                }
+            let (cx, cy, rx, ry) = turned(rect);
+            if in_way.bars.iter().any(|&(bx, by, brx, bry)| (bx - cx).abs() < brx + rx && (by - cy).abs() < bry + ry) {
+                return None;
             }
         }
     }
@@ -658,13 +665,14 @@ fn site_ok(w: &World, k: u8, t: &ObjectType, mut x: i32, mut y: i32) -> Option<(
 /// it; the first passing spot is built (`CreateObject`).
 fn smart_creation(w: &mut World, k: u8, kind: TypeId, x: i32, y: i32) -> Option<EntityId> {
     let t = w.catalog.get(kind).clone();
-    let spot = site_ok(w, k, &t, x, y).or_else(|| {
+    let in_way = InWay::new(w, k);
+    let spot = site_ok(w, &in_way, &t, x, y).or_else(|| {
         if t.port {
             return None;
         }
         let (x0, y0) = ((x >> 8) << 8, (y >> 8) << 8);
         (1..10).find_map(|r| {
-            crate::morale::ring(r).iter().find_map(|&(dx, dy)| site_ok(w, k, &t, x0 + (dx << 9), y0 + (dy << 9)))
+            crate::morale::ring(r).iter().find_map(|&(dx, dy)| site_ok(w, &in_way, &t, x0 + (dx << 9), y0 + (dy << 9)))
         })
     })?;
     crate::construction::place(w, k, kind, spot.0 >> 4, spot.1 >> 4)

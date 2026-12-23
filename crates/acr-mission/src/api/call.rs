@@ -95,11 +95,10 @@ impl Call<'_, '_> {
         if addr == 0 {
             return Err(Error::Host(format!("{}: null handle", self.raw.name)));
         }
-        let mem = &self.raw.mem;
-        let word = |i: u32| mem.read_u16(addr.wrapping_add(2 * i)).ok();
-        let (index, serial, magic) = match (word(0), word(1), mem.read_u32(addr.wrapping_add(4)).ok()) {
-            (Some(index), Some(serial), Some(magic)) => (index, serial, magic),
-            _ => (u16::MAX, 0, 0),
+        // In one read: most calls of the AI DLLs do little else.
+        let (index, serial, magic) = match self.raw.mem.read_u64(addr) {
+            Ok(v) => (v as u16, (v >> 16) as u16, (v >> 32) as u32),
+            Err(_) => (u16::MAX, 0, 0),
         };
         Ok(Handle { addr, index, serial, magic })
     }

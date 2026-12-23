@@ -75,10 +75,11 @@ const PURPOSE_MOVE: u32 = 0x4d4f_5645;
 impl Api<'_> {
     /// A group index from a handle argument: `'UNIT'` and in range, silently.
     pub(super) fn group(&self, c: &Call, i: u32) -> Result<Option<usize>> {
-        if c.u32(i)? == 0 {
+        let addr = c.u32(i)?;
+        if addr == 0 {
             return Ok(None);
         }
-        let h = c.handle(i)?;
+        let h = c.handle_at(addr)?;
         Ok((h.magic == magic::GROUP && usize::from(h.index) < self.st.groups.len()).then_some(usize::from(h.index)))
     }
 
@@ -463,7 +464,10 @@ fn units_center(api: &mut Api, c: &mut Call) -> Result<u32> {
 /// `int CleanGroup(GAMEOBJ*)`: keeps the valid living members, returns their number.
 fn clean_group(api: &mut Api, c: &mut Call) -> Result<u32> {
     let Some(g) = api.group(c, 0)? else { return Ok(0) };
-    // In place: the AI DLLs call this over a thousand times a tick, mostly on short groups.
+    // In place: the AI DLLs call this thousands of times a tick, mostly on empty groups.
+    if api.st.groups[g].members.is_empty() {
+        return Ok(0);
+    }
     let mut members = std::mem::take(&mut api.st.groups[g].members);
     members.retain(|&m| api.member_h(m).is_some());
     let n = members.len();
