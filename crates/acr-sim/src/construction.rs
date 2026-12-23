@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use crate::catalog::{ObjectType, TypeId};
+use crate::combat::Placement;
 use crate::economy::{base_cell, census, unit_cost};
 use crate::fixed::Pos;
 use crate::motion::{set_anim, try_to_stand};
@@ -383,6 +384,11 @@ pub fn needs_work(w: &World, b: usize, owner: u8) -> bool {
 
 /// `BuildObj` (0x523c98): sends a unit with a `#WORK` animation to build or repair.
 pub fn build_obj(w: &mut World, i: usize, b: usize, prio: u8) -> bool {
+    build_obj_ex(w, i, b, prio, Placement::Replace)
+}
+
+/// `BuildObj` with its order type: the work can also go before or after the unit's orders.
+pub fn build_obj_ex(w: &mut World, i: usize, b: usize, prio: u8, place: Placement) -> bool {
     let u = &w.units[i];
     if !u.active() || crate::motion::anim_frames(w.catalog.get(u.kind), AnimKind::Work).is_none() {
         return false;
@@ -393,10 +399,12 @@ pub fn build_obj(w: &mut World, i: usize, b: usize, prio: u8) -> bool {
     let Some(point) = find_point(w, b, u.cell, i) else { return false };
     let target = w.units[b].id;
     let u = &mut w.units[i];
-    u.orders.clear();
-    u.orders.push(Order::Build { target, point, prio });
-    u.prio = prio;
-    u.path.delay = 0;
+    let waits = place == Placement::Append && !u.orders.is_empty();
+    place.push(&mut u.orders, Order::Build { target, point, prio });
+    if !waits {
+        u.prio = prio;
+        u.path.delay = 0;
+    }
     true
 }
 

@@ -16,6 +16,7 @@ pub mod call;
 mod core;
 mod dip;
 mod economy;
+mod fight_back;
 pub mod game;
 pub mod groups;
 mod stubs;
@@ -111,6 +112,7 @@ fn modules() -> impl Iterator<Item = &'static [ApiFn]> {
         aiobj::FUNCTIONS,
         dip::FUNCTIONS,
         aihelp::FUNCTIONS,
+        fight_back::FUNCTIONS,
     ]
     .into_iter()
 }
@@ -198,8 +200,8 @@ mod tests {
         assert!(missing.is_empty(), "{} functions missing: {missing:?}", missing.len());
         assert_eq!(
             functions().count(),
-            264,
-            "210 dmcr.exe functions, 6 DipServer.dll functions, 48 dmcr.exe functions for DipServer"
+            271,
+            "210 dmcr.exe functions, 7 more in Fight Back, 6 DipServer.dll functions, 48 dmcr.exe functions for DipServer"
         );
     }
 }

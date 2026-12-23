@@ -7,8 +7,6 @@
 
 use acr_sim::World;
 
-use super::NEUTRAL;
-
 /// The teams a swatch cycles through.
 pub const TEAMS: u8 = 4;
 
@@ -64,13 +62,11 @@ pub fn next_team(team: u8) -> u8 {
 
 /// The alliance mask of each owner: bit `q` set when `q` is his ally (himself included).
 pub fn masks(mode: Mode, team: &[u8; 8]) -> [u8; 8] {
-    std::array::from_fn(|p| match mode {
-        Mode::Off => 0xFF,
-        Mode::Free => 1 << p,
-        Mode::Teams => (0..8)
-            .filter(|&q| q == p || (p != NEUTRAL as usize && q != NEUTRAL as usize && team[q] == team[p]))
-            .fold(0, |m, q| m | 1 << q),
-    })
+    match mode {
+        Mode::Off => [0xFF; 8],
+        Mode::Free => std::array::from_fn(|p| 1 << p),
+        Mode::Teams => acr_sim::victory::team_alliances(team),
+    }
 }
 
 /// Sets the nations' masks and every object's.

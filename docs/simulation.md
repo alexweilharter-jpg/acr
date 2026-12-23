@@ -2086,7 +2086,8 @@ frame, not again while the game stands still), so a savegame's replay sees the s
 - From 3 up it stamps the axes at `±128·(v−1)` and the diagonals at `±128·(v−2)`.
 - VISION 7 and 8 keep the original's misplaced diagonal point (`y+4`, `y+3`).
 - Units without `VISION` use 0.
-- Outside missions the original also stamps allies' units. ACR has no alliances yet.
+- Allies' objects (`OB+0x9a` holds the nation's bit) stamp too outside missions, and in Fight Back's
+  missions that call `SetScenarioVisionMode` (0x517440 in 1.50): `Fog::reveal` with `allies`.
 
 **Blur**, every rendered frame: each cell becomes `(s >> 2) − (s >> 10)`, where `s` is the
 sum of its four neighbours (centre excluded). This spreads the stamps and decays them by
@@ -2107,6 +2108,25 @@ sum of its four neighbours (centre excluded). This spreads the stamps and decays
 
 No game option writes it. How the map view draws the fog is in
 [ui.md](ui.md#fog-of-war-0x485606-0x485a3c-0x485d2d).
+
+## Victory and defeat
+
+A game without a mission script, such as a random map, ends by the rules in `victory.rs`
+(addresses of Fight Back's 1.50; a mission ends when its script says so):
+
+- **Count** (0x4ef650): every 16 ticks, the living units of the local player and those of his
+  enemies (all of them together). Buildings, walls and ships do not count, neither do the
+  animals of nation 7. Units inside buildings do.
+- **Gone** (0x4ef91a, 0x4ef939): a side without units; also one with fewer than 10 units that has
+  neither a peasant nor a town centre.
+- **Verdict** (0x4be0d5, 0x4be176): the player has lost when he is gone and won when his enemies
+  are. His allies count for neither side, so he loses while they fight on. The message shows for
+  7 seconds, then the statistics follow.
+- **Teams** (0x5b9d33): nations with the same team number get each other's bit in their alliance
+  mask, "no team" is nobody's ally (`team_alliances`).
+
+ACR differs in two points: a game that starts without any enemy goes on, and on ACR's own sea
+battle map, which has nothing but ships, ships are what counts (`Rule::Sea`).
 
 ## Using the simulation
 

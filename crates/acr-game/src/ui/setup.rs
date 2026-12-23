@@ -177,9 +177,6 @@ pub struct GameSetup {
     pub rules: acr_sim::Rules,
 }
 
-/// The nation of the animals, no player's ally.
-const NEUTRAL: u8 = 7;
-
 impl GameSetup {
     /// The nation (owner number in the world) player `i` plays: on random maps and blank fields
     /// the one of his colour, in missions the `i`-th.
@@ -193,19 +190,13 @@ impl GameSetup {
         self.nation_of(self.local_player)
     }
 
-    /// The alliance masks the teams of a random map give (Fight Back 1.50, 0x5b9d33): players
-    /// of the same team are allied, those without a team (0) and the animals with nobody.
+    /// The alliance masks the teams of a random map give ([`acr_sim::victory::team_alliances`]).
     pub fn team_alliances(&self) -> [u8; 8] {
-        let mut masks = std::array::from_fn(|n| 1 << n);
-        for (i, p) in self.players.iter().enumerate().filter(|(_, p)| p.team != 0) {
-            for (j, _) in self.players.iter().enumerate().filter(|(_, q)| q.team == p.team) {
-                let (a, b) = (self.nation_of(i) & 7, self.nation_of(j) & 7);
-                if a != NEUTRAL && b != NEUTRAL {
-                    masks[usize::from(a)] |= 1 << b;
-                }
-            }
+        let mut teams = [0; 8];
+        for (i, p) in self.players.iter().enumerate() {
+            teams[usize::from(self.nation_of(i) & 7)] = p.team;
         }
-        masks
+        acr_sim::victory::team_alliances(&teams)
     }
 
     /// Whether the local player has an enemy among the players of a random map.

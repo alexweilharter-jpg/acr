@@ -206,7 +206,11 @@ impl MissionLink {
             // goes on.
             end_rule: match &setup.kind {
                 GameKind::RandomMap(m) if setup.has_enemy() => {
-                    Some(if m.landscape == usize::from(acr_mapgen::SEA_LANDSCAPE) { EndRule::Sea } else { EndRule::Land })
+                    Some(if m.landscape == usize::from(acr_mapgen::SEA_LANDSCAPE) {
+                        EndRule::Sea
+                    } else {
+                        EndRule::Land
+                    })
                 }
                 _ => None,
             },
@@ -620,8 +624,10 @@ impl MissionLink {
             Some(fog) => fog,
             None => acr_sim::fog::Fog::new(world.map.shift),
         };
-        // Allies share their view outside missions (docs/simulation.md, "Fog of war").
-        fog.reveal(world, self.local_player, self.teams.is_some());
+        // Allies share their view outside missions and in those that switch it on
+        // (docs/simulation.md, "Fog of war").
+        let allies = self.teams.is_some() || self.scripts.as_ref().is_some_and(|s| s.state().allied_vision);
+        fog.reveal(world, self.local_player, allies);
         fog.light_spots = light_spots;
         fog.blur(world);
         if self.open_fog {

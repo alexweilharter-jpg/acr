@@ -79,6 +79,13 @@ pub struct DesantCity {
     pub transport: Option<EntityId>,
     /// `MyIsland` (+0xeb15), 0xFF unknown.
     pub my_island: u8,
+    /// `SetAIProperty` (+0xeb56), all bits set at the start; bit 1: new ships join the fleet.
+    #[serde(default = "all_on")]
+    pub properties: u8,
+}
+
+fn all_on() -> u8 {
+    0xFF
 }
 
 impl Default for DesantCity {
@@ -91,6 +98,7 @@ impl Default for DesantCity {
             max_in_transport: 80,
             transport: None,
             my_island: 0xFF,
+            properties: all_on(),
         }
     }
 }

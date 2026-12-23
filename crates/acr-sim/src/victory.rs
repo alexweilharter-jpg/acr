@@ -20,6 +20,16 @@ pub const REMNANT: usize = 10;
 /// The animals' nation, which counts for nobody (0x4ef7b2).
 const ANIMALS: PlayerId = 7;
 
+/// The alliance masks ([`World::nation_mask`]) of the nations' teams (0x5b9d33): nations of the
+/// same team are allied, those without a team (0) and the animals with nobody.
+pub fn team_alliances(teams: &[u8; 8]) -> [u8; 8] {
+    let animals = usize::from(ANIMALS);
+    std::array::from_fn(|n| {
+        let ally = |m: usize| m == n || (teams[n] != 0 && teams[m] == teams[n] && m != animals && n != animals);
+        (0..8).filter(|&m| ally(m)).fold(0, |mask, m| mask | 1 << m)
+    })
+}
+
 /// What a side needs to stay in the game.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rule {

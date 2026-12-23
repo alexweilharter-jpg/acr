@@ -205,6 +205,9 @@ pub struct ScriptState {
     /// The local player's fog of war while the scripts run (the host puts it here for each
     /// tick, see `Scripts::set_fog`); `None` reads as everything visible, like fog off.
     pub fog: Option<acr_sim::fog::Fog>,
+    /// `SetScenarioVisionMode`: the player also sees what his allies see.
+    #[serde(default)]
+    pub allied_vision: bool,
     /// `TextDisable[52]`: hidden `{A}`..`{z}` sections of `#BRIEFING`.
     #[serde(with = "acr_sim::saved::array")]
     pub text_disable: [bool; 52],
@@ -301,6 +304,7 @@ impl ScriptState {
             timers: [Timer::default(); TIMERS],
             light_spots: [LightSpot::default(); LIGHT_SPOTS],
             fog: None,
+            allied_vision: false,
             text_disable: [false; 52],
             victory: false,
             defeat: false,

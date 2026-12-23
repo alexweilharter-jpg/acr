@@ -157,7 +157,7 @@ transliterated Russian names or the values; `?` marks guesses, blank means unkno
 | `ADDSECTION` | 15 × `i` | 29 | 15 | building section: stage, sprite set, life, then 4 × (frame x y), see [Building sections](#building-sections-addsection) |
 | `ADDSHOTRADIUS` | `i` | 107 | 106 | extra shooting radius (garrison?) |
 | `ADD_ATTACK_RADIUS` | `ii` | 26 | 26 | attack index, extra radius |
-| `AISHIP` | `sii` | 6 | 6 | AI ship class (`B`) and two parameters |
+| `AISHIP` | `sii` | 6 | 6 | `B`: the AI's fleets bombard buildings with this ship; nearest and farthest distance in px |
 | `ANIMAL` | | 9 | 9 | flag: animal |
 | `ARCHER` | | 12 | 12 | flag: archer |
 | `ARMATTACK` | | 61 | 56 | flag: has the "armed attack" toggle (`Arm_attack_ON` icon)? |
@@ -396,7 +396,7 @@ catalog's type numbers follow it (saves of version 4 and older are refused for t
 | `[DISABLED_UPGRADES]` | ids | |
 | `[AUTOUPGRADE]` | `UPGRADE n` + n ids | applied automatically? |
 | `[ACCESSCONTROL]` | `UPGRADE n` + n ids | upgrade required for these objects? |
-| `[UNITLOCK]` | `ID n ID` | meaning open (`ShpParom(AC) 3 ShpParom(AC)` in all files) |
+| `[UNITLOCK]` | `ID n LOCK` | `ID` is disabled while the player has `n` objects of type `LOCK` (`ShpParom(AC) 3 ShpParom(AC)` in all files: three ferries at most) |
 | `[CANSETDEST]` | ids | buildings with a rally point |
 | `[PRIVATE]` | ids | |
 | `[SPECIAL_UPGRADE]`, `[SPECIAL_UNIT]` | `ID` + 8 integers | |
@@ -507,7 +507,7 @@ directions.
   `FEAR*`, `SKILLDAMAGE*`, `ZPOINTS`, `3DBARS`, `ADDSECTION`, `EX_SHOTS*` columns.
 - How the engine handles data errors (`SETACTIVEPOINT` for a missing animation, `SOUND` for
   a missing animation, missing `PIECE` files): presumably ignored.
-- `.NDS`: `[UNITLOCK]`, `[SPECIAL_UPGRADE]`/`[SPECIAL_UNIT]` integers, `[AUTOUPGRADE]`,
+- `.NDS`: `[SPECIAL_UPGRADE]`/`[SPECIAL_UNIT]` integers, `[AUTOUPGRADE]`,
   `#TX` in `NATIONS.LST`, per-category upgrade effect semantics.
 - `.SMP`: `VERT` bytes, `PIX1` values, `NRG1`, `ZONE`, the two `LOCK` lists, `SPRT`
   group tags; whether `OBJS.owner` is a player index.

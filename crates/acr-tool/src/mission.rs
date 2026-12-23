@@ -13,7 +13,7 @@ use crate::{Command, Result};
 pub const COMMANDS: &[Command] = &[
     Command {
         name: "mission-run",
-        usage: "<game-dir> <mission-id|map.m3d|script.dll> [--ticks N] [--trace] [--ai] [--dip] [--dip-click TICK] [--units] [--land N] [--difficulty 0..4]   \
+        usage: "<game-dir> <mission-id|map.m3d|script.dll> [--ticks N] [--trace] [--ai] [--dip] [--dip-click TICK] [--units] [--land N] [--difficulty 0..4] [--teams 1,1,2]   \
                 (run a mission with its script headless, print the event log)",
         run: |a| match a {
             [dir, mission, rest @ ..] => mission_run(Path::new(dir), mission, rest),
@@ -76,6 +76,7 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     let mut dip_click: Option<u64> = None;
     let mut land: Option<u8> = None;
     let mut difficulty: Option<u8> = None;
+    let mut teams = [0u8; 8];
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match *a {
@@ -86,6 +87,12 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
             "--dip" => dip = true,
             "--difficulty" => difficulty = Some(it.next().ok_or("--difficulty needs 0..=4")?.parse()?),
             "--land" => land = Some(it.next().ok_or("--land needs a number")?.parse()?),
+            "--teams" => {
+                let list = it.next().ok_or("--teams needs the nations' teams, such as 1,1,2 (0: none)")?;
+                for (team, t) in teams.iter_mut().zip(list.split(',')) {
+                    *team = t.parse()?;
+                }
+            }
             "--dip-click" => {
                 dip = true;
                 dip_click = Some(it.next().ok_or("--dip-click needs a tick")?.parse()?);
@@ -133,6 +140,11 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     }
     scripts.set_strings(strings);
     scripts.trace = trace;
+    if teams != [0; 8] {
+        let masks = acr_sim::victory::team_alliances(&teams);
+        world.set_alliances(masks);
+        scripts.set_alliances(masks);
+    }
     let t0 = Instant::now();
     if let Some(script) = &files.script {
         let dll = vfs.read(script)?;
@@ -239,6 +251,9 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
             print_counts(&format!("tick {tick}"), &world);
             println!("  state {:016x}", world.state_hash());
             print_reserved(&world);
+            if teams != [0; 8] {
+                print_friendly_fire(&world);
+            }
             if units {
                 print_jobs(&world);
             }
@@ -273,7 +288,8 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
     }
     let mut calls: Vec<(&str, u64)> = scripts.state().calls.iter().collect();
     calls.sort_by_key(|c| std::cmp::Reverse(c.1));
-    let top: Vec<String> = calls.iter().take(25).map(|(n, c)| format!("{n} {c}")).collect();
+    let top: Vec<String> =
+        calls.iter().take(if units { calls.len() } else { 25 }).map(|(n, c)| format!("{n} {c}")).collect();
     println!("most called: {}", top.join(", "));
     let stubs: Vec<String> = calls
         .iter()
@@ -422,6 +438,20 @@ fn print_reserved(world: &acr_sim::World) {
         }
     }
     println!("  reserved cells: {orphaned} without a unit, {missing} missing");
+}
+
+/// Units with orders to attack an ally (`--teams`, every 1000 ticks), by nation.
+fn print_friendly_fire(world: &World) {
+    use acr_sim::world::Order;
+    let mut attackers = [0; 8];
+    for u in world.living().filter(|u| u.owner != 7) {
+        let ally = |o: &Order| match o {
+            Order::Attack { target, .. } => world.unit(*target).is_some_and(|t| t.owner != u.owner && !u.hostile(t)),
+            _ => false,
+        };
+        attackers[usize::from(u.owner) & 7] += u32::from(u.orders.iter().any(ally));
+    }
+    println!("  units attacking allies: {attackers:?}");
 }
 
 /// What each player's peasants are doing (`--units`, every 1000 ticks).

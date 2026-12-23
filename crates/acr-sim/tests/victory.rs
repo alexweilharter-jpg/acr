@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use acr_formats::defs::UnitDef;
-use acr_sim::catalog::{Catalog, TypeId, ObjectType};
+use acr_sim::catalog::{Catalog, ObjectType, TypeId};
 use acr_sim::formation::Formations;
 use acr_sim::map::MapGrid;
 use acr_sim::victory::{REMNANT, Rule, verdict};

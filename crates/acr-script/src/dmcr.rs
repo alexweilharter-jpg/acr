@@ -20,6 +20,7 @@ pub const ARG_COUNTS: &[(&str, u8)] = &[
     ("?AddTomahawks@@YAXPAUGAMEOBJ@@EGHH@Z", 5),
     ("?AssignHint1@@YAXPADH@Z", 2),
     ("?AssignHint@@YAXPADH@Z", 5), // ambiguous: add20:3, add8:1
+    ("?ChangeDipDialog@@YAXPAD@Z", 1),
     ("?GetTextByID@@YAPADPAD@Z", 1),
     ("?SetAIForDiplo@@YA_NEHH@Z", 3),
     ("?_ExFree@@YAXPAX@Z", 1),
@@ -122,6 +123,7 @@ pub const ARG_COUNTS: &[(&str, u8)] = &[
     ("GetTorgResult", 3),
     ("GetTotalAmount0", 1),
     ("GetTotalAmount1", 2),
+    ("GetTotalAmount2", 3),
     ("GetUnitCost", 3),
     ("GetUnitExCaps", 3),
     ("GetUnitGlobalInfo", 2),
@@ -159,6 +161,7 @@ pub const ARG_COUNTS: &[(&str, u8)] = &[
     ("ProduceUnitFast", 4),
     ("PushAllUnitsAway", 1),
     ("RandNew", 2),
+    ("RefreshScreen", 0),
     ("RegisterDynGroup", 1),
     ("RegisterDynGroupEx", 3),
     ("RegisterFormation", 2),
@@ -175,6 +178,7 @@ pub const ARG_COUNTS: &[(&str, u8)] = &[
     ("RemovePanicUnits", 2), // ambiguous: add8:8, none:3
     ("RemoveUnitFromGroup", 2),
     ("RemoveUpperGroundUnits", 2),
+    ("RepairBuildingsBySel", 2),
     ("RunTimer", 2),
     ("SGP_AttackByArchers", 4),
     ("SGP_ComeIntoBuilding", 3),
@@ -193,9 +197,11 @@ pub const ARG_COUNTS: &[(&str, u8)] = &[
     ("SelSendTo", 4),
     ("SelectTypeOfUnitsInZone", 4),
     ("SelectUnits", 2),
+    ("SelectUnits1", 3),
     ("SelectUnitsInZone", 3), // ambiguous: add12:22, none:6
     ("SelectUnitsType", 3),
     ("SendUnitsToTransport", 1),
+    ("SetAIProperty", 3),
     ("SetBuildingsCollector", 2),
     ("SetDestPoint", 2),
     ("SetEnemyBuildingsCollector", 2), // ambiguous: add36:1, add56:1, add8:2, none:1
@@ -204,6 +210,7 @@ pub const ARG_COUNTS: &[(&str, u8)] = &[
     ("SetNMASK", 2), // ambiguous: add8:1, none:1
     ("SetPlayerName", 2),
     ("SetResource", 3),
+    ("SetScenarioVisionMode", 1),
     ("SetStandGround", 2),
     ("SetStartPoint", 1),
     ("SetToInternalResourcesZero", 1),
