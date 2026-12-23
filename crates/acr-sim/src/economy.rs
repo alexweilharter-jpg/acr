@@ -578,9 +578,9 @@ fn production_link(w: &mut World, b: usize) {
         if let Some(r) = w.units[b].rally.filter(|r| r.x > 0) {
             let ry = w.random.rando();
             let rx = w.random.rando();
-            let areas = w.map.water_areas.clone();
+            let map = w.map.clone();
             let (tx, ty) = ((r.x + ((rx - 0x4000) >> 2)) >> 4, (r.y + ((ry - 0x4000) >> 2)) >> 4);
-            crate::motion::smart_send_to(&mut w.units[id.0 as usize], areas.as_ref(), tx, ty, 0, 0, 0x80);
+            crate::motion::smart_send_to(&mut w.units[id.0 as usize], map.water_areas.as_ref(), tx, ty, 0, 0, 0x80);
         }
         census(w, owner);
         renew(w, b, &head);
@@ -771,8 +771,19 @@ fn find_position(w: &mut World, kind: TypeId, at: Pos, spacing: bool) -> (i32, i
     let r2 = t.radius2 << 4;
     let lx = ((r2 + 3) >> 7).max(1);
     let msx = 240 << w.map.shift;
-    // Under body spacing a spot is also taken by a unit still walking to it (the units
-    // trained one after another get distinct spots instead of all the first free one).
+    // What takes a spot, and how near: with thousands of units around a rally point hundreds of
+    // spots are tried. Under body spacing a spot is also taken by a unit still walking to it (the
+    // units trained one after another get distinct spots instead of all the first free one).
+    let taken: Vec<(Pos, i32)> = w
+        .units
+        .iter()
+        .filter(|u| u.living() && u.inside_of.is_none())
+        .flat_map(|u| {
+            let reach = r2 + 8 + (catalog.get(u.kind).radius2 << 4);
+            let goal = if spacing { claimed(u) } else { None };
+            [Some(u.pos), goal].into_iter().flatten().map(move |p| (p, reach))
+        })
+        .collect();
     let free = |w: &World, x: i32, y: i32| {
         if x >> 9 <= 0 || y >> 9 <= 0 || x >> 9 >= msx || y >> 9 >= msx {
             return false;
@@ -782,13 +793,8 @@ fn find_position(w: &mut World, kind: TypeId, at: Pos, spacing: bool) -> (i32, i
             return false;
         }
         let (gx, gy) = (x >> 11, y >> 11);
-        !w.units.iter().any(|u| {
-            let near = |p: Pos| {
-                ((p.x >> 11) - gx).abs() <= 1
-                    && ((p.y >> 11) - gy).abs() <= 1
-                    && norma(p.x - x, p.y - y) < r2 + 8 + (catalog.get(u.kind).radius2 << 4)
-            };
-            u.living() && u.inside_of.is_none() && (near(u.pos) || spacing && claimed(u).is_some_and(near))
+        !taken.iter().any(|&(p, reach)| {
+            ((p.x >> 11) - gx).abs() <= 1 && ((p.y >> 11) - gy).abs() <= 1 && norma(p.x - x, p.y - y) < reach
         })
     };
     for ring in &crate::trig::rings()[..50] {

@@ -69,6 +69,61 @@ pub enum AnimKind {
 }
 
 impl AnimKind {
+    /// The numbered animations of a kind that have a place in [`crate::catalog::Anims`].
+    const NUMBERS: u8 = 16;
+    pub(crate) const SLOTS: usize = 17 * Self::NUMBERS as usize;
+
+    /// Its place in [`crate::catalog::Anims`], below [`Self::SLOTS`]; `None` for a number no
+    /// place is kept for.
+    pub(crate) fn slot(self) -> Option<usize> {
+        let (kind, n) = match self {
+            Self::Stand => (0, 0),
+            Self::Rest => (1, 0),
+            Self::Rest1 => (2, 0),
+            Self::MotionL => (3, 0),
+            Self::MotionR => (4, 0),
+            Self::MotionLs(n) => (5, n),
+            Self::MotionRs(n) => (6, n),
+            Self::Attack(n) => (7, n),
+            Self::PAttack(n) => (8, n),
+            Self::UAttack(n) => (9, n),
+            Self::PStand(n) => (10, n),
+            Self::TransX3 => (11, 0),
+            Self::Trans3X => (12, 0),
+            Self::Death => (13, 0),
+            Self::DeathLie(n) => (14, n),
+            Self::Work => (15, 0),
+            Self::BuildLo(n) => (16, n),
+        };
+        (n < Self::NUMBERS).then_some(kind * usize::from(Self::NUMBERS) + usize::from(n))
+    }
+
+    /// Every kind with a place in [`crate::catalog::Anims`].
+    pub(crate) fn all() -> impl Iterator<Item = Self> {
+        let single = [
+            Self::Stand,
+            Self::Rest,
+            Self::Rest1,
+            Self::MotionL,
+            Self::MotionR,
+            Self::TransX3,
+            Self::Trans3X,
+            Self::Death,
+            Self::Work,
+        ];
+        let numbered = [
+            Self::MotionLs,
+            Self::MotionRs,
+            Self::Attack,
+            Self::PAttack,
+            Self::UAttack,
+            Self::PStand,
+            Self::DeathLie,
+            Self::BuildLo,
+        ];
+        single.into_iter().chain((0..Self::NUMBERS).flat_map(move |n| numbered.map(|kind| kind(n))))
+    }
+
     /// The `.MD` animation name, e.g. `#ATTACK1`, `#DEATHLIE1`.
     pub fn name(self) -> String {
         let indexed = |base: &str, i: u8| if i == 0 { base.to_owned() } else { format!("{base}{i}") };

@@ -387,7 +387,7 @@ pub fn swing_struck(w: &World, i: usize) -> bool {
     let u = &w.units[i];
     let AnimKind::Attack(_) = u.anim else { return false };
     let t = w.catalog.get(u.kind);
-    t.anims.get(&u.anim.name()).is_some_and(|info| {
+    t.anims.of(u.anim).is_some_and(|info| {
         let mut af = i32::from(info.active).max(1);
         if FRM_DEC == 2 && af & 1 == 1 {
             af += 1;
@@ -503,7 +503,7 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
     // (A) The strike animation reached its active frame: hit or shoot.
     if ns > 0 && !delayed {
         let kind = AnimKind::Attack((ns - 1) as u8);
-        if let Some(info) = t.anims.get(&kind.name()) {
+        if let Some(info) = t.anims.of(kind) {
             let mut af = i32::from(info.active).max(1);
             if FRM_DEC == 2 && af & 1 == 1 {
                 af += 1;
@@ -622,7 +622,7 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
         // No attack fits (0x51f3df): the attack ends; the unit walks to a target it could
         // capture now (an attack on the ground: always), at its priority, in front.
         let (ex, ey) = e_pos.pixels();
-        let areas = w.map.land_areas.clone();
+        let map = w.map.clone();
         w.units[i].pop_order();
         let walk = match aim {
             Aim::Unit(j) => crate::capture::capturable_now(w, j),
@@ -631,7 +631,17 @@ pub fn attack_link_aim(w: &mut World, i: usize, aim: Aim, prio: u8) {
         if walk {
             let u = &mut w.units[i];
             let p = u.prio;
-            crate::motion::smart_send_to_ex(u, areas.as_ref(), ex, ey, 0, 0, p, crate::motion::ORD_FRONT, false);
+            crate::motion::smart_send_to_ex(
+                u,
+                map.land_areas.as_ref(),
+                ex,
+                ey,
+                0,
+                0,
+                p,
+                crate::motion::ORD_FRONT,
+                false,
+            );
         }
         return;
     };

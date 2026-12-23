@@ -417,10 +417,10 @@ pub fn panic_link(w: &mut World, i: usize) {
         let ry = w.random.rando();
         let rx = w.random.rando();
         let (cx, cy) = p.pixels();
-        let areas = w.map.land_areas.clone();
+        let map = w.map.clone();
         crate::motion::smart_send_to(
             &mut w.units[i],
-            areas.as_ref(),
+            map.land_areas.as_ref(),
             cx + (rx & 0x7f) - 64,
             cy + (ry & 0x7f) - 64,
             0,

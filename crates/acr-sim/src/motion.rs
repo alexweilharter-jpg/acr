@@ -39,7 +39,7 @@ pub(crate) fn areas_of<'a>(map: &'a crate::map::MapGrid, t: &ObjectType) -> Opti
 
 /// Frames of an animation slot, if the type has it.
 pub(crate) fn anim_frames(t: &ObjectType, kind: AnimKind) -> Option<i32> {
-    t.anims.get(&kind.name()).map(|a| i32::from(a.frames))
+    t.anims.of(kind).map(|a| i32::from(a.frames))
 }
 
 /// Switches to an animation slot (1 frame if the type lacks it); the frame is not reset.

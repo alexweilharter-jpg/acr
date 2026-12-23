@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 
 use acr_formats::defs::{Animation, UnitDef};
 
+use crate::world::AnimKind;
+
 /// Index of an [`ObjectType`] in the [`Catalog`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TypeId(pub u16);
@@ -52,6 +54,42 @@ pub struct AnimInfo {
     pub frames: u16,
     /// `SETACTIVEPOINT #ANIM f ...`: the frame at which a strike hits or a shot leaves.
     pub active: u16,
+}
+
+/// The animations of a type by upper-case name, and by [`AnimKind`]: a unit asks for one
+/// several times a tick, and building the name for it took longer than all else about it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Anims {
+    by_name: BTreeMap<String, AnimInfo>,
+    /// By [`AnimKind::slot`].
+    by_kind: Vec<Option<AnimInfo>>,
+}
+
+impl Anims {
+    fn new(by_name: BTreeMap<String, AnimInfo>) -> Self {
+        let mut by_kind = vec![None; AnimKind::SLOTS];
+        for kind in AnimKind::all() {
+            if let Some(slot) = kind.slot() {
+                by_kind[slot] = by_name.get(&kind.name()).copied();
+            }
+        }
+        Self { by_name, by_kind }
+    }
+
+    pub fn of(&self, kind: AnimKind) -> Option<&AnimInfo> {
+        match kind.slot() {
+            Some(slot) => self.by_kind[slot].as_ref(),
+            None => self.by_name.get(&kind.name()),
+        }
+    }
+}
+
+impl std::ops::Deref for Anims {
+    type Target = BTreeMap<String, AnimInfo>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.by_name
+    }
 }
 
 impl AnimInfo {
@@ -642,7 +680,7 @@ pub struct ObjectType {
     /// `USETRANSX i`: stances using `#TRANSX3`/`#TRANS3X` (bit per attack index).
     pub trans_x: u16,
     /// All animations by upper-case name (`#ATTACK1`, `#DEATH`, ...).
-    pub anims: BTreeMap<String, AnimInfo>,
+    pub anims: Anims,
     /// `SETACTIVEPOINT` muzzle points by animation (upper-case name).
     pub muzzles: BTreeMap<String, Muzzle>,
     /// `EXPLMEDIA NAME r` (NM+0x28de/+0x28df): the media a projectile hitting the object
@@ -902,7 +940,7 @@ impl ObjectType {
                 .filter_map(|c| c.int(0))
                 .filter(|i| (0..16).contains(i))
                 .fold(0, |m, i| m | 1 << i),
-            anims: anims(def),
+            anims: Anims::new(anims(def)),
             muzzles: muzzles(def),
             expl_media: def.get("EXPLMEDIA").map_or((0, 0), |c| {
                 (c.word(0).and_then(crate::weapon::media::id).unwrap_or(0), i32::from(c.int(1).unwrap_or(0) as u8))
@@ -1324,6 +1362,13 @@ LOCKPOINTS 2 7 49 260 80
         assert_eq!(t.protection, [("PIKA".into(), 1), ("VISTREL".into(), 300 & 0xFF)]);
         assert_eq!((t.search_radius, t.search_shift), (8000, 5600));
         assert_eq!(t.anims["#ATTACK1"], AnimInfo { directions: 9, frames: 68, active: 13 });
+        for kind in AnimKind::all() {
+            assert_eq!(t.anims.of(kind), t.anims.get(&kind.name()), "{kind:?}");
+        }
+        assert_eq!(
+            AnimKind::all().filter_map(AnimKind::slot).collect::<std::collections::BTreeSet<_>>().len(),
+            9 + 8 * 16
+        );
         assert_eq!(t.materials, 1);
     }
 

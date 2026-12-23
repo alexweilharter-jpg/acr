@@ -903,7 +903,8 @@ fn sgp_make_one_step_to(api: &mut Api, c: &mut Call) -> Result<u32> {
     let cx = (ids.iter().map(|id| i64::from(api.world.units[id.0 as usize].pos.x >> 4)).sum::<i64>() / n) as i32;
     let cy = (ids.iter().map(|id| i64::from(api.world.units[id.0 as usize].pos.y >> 4)).sum::<i64>() / n) as i32;
     let (x, y) = (c.i32(2)?, c.i32(3)?);
-    let Some(areas) = api.world.map.land_areas.clone() else { return Ok(0) };
+    let map = api.world.map.clone();
+    let Some(areas) = &map.land_areas else { return Ok(0) };
     let a1 = areas.area_at(cx >> 6, cy >> 6);
     let a2 = areas.area_at(x >> 6, y >> 6);
     if a1 >= 0xFFFE || a2 >= 0xFFFE {

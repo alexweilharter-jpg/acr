@@ -267,7 +267,8 @@ pub(crate) fn current_locks(w: &World, i: usize) -> Vec<(i32, i32)> {
 /// cell are not free jumps to the centre of the first cell on the rings 0..59 around it with
 /// a free 3 × 3 box; its destination and path are dropped, its orders stay.
 pub(crate) fn push_out(w: &mut World, x: i32, y: i32, r: i32) {
-    let land = w.map.land.clone();
+    let map = w.map.clone();
+    let land = &map.land;
     for i in 0..w.units.len() {
         let u = &w.units[i];
         if !u.living() || u.building || u.inside_of.is_some() || crate::trig::norma(u.pos.x - x, u.pos.y - y) >= r {
