@@ -204,6 +204,11 @@ pub struct State {
     /// Scroll speed per axis (0x4c5910) and the time not yet scrolled.
     scroll: [i32; 2],
     scroll_time: f32,
+    /// The window has the focus ([`InGame::set_focused`]).
+    pub(super) focused: bool,
+    /// The mouse moved with the selection rectangle open: it selects again before the next
+    /// picture.
+    rectangle_moved: bool,
     pub scroll_speed: i32,
     /// Production lists, availability and officers of the nation files.
     nations: Option<Rc<Nations>>,
@@ -310,6 +315,8 @@ impl Default for State {
             markers: Vec::new(),
             scroll: [0; 2],
             scroll_time: 0.0,
+            focused: true,
+            rectangle_moved: false,
             scroll_speed: Settings::default().scroll_speed,
             nations: None,
             placing: None,
@@ -510,7 +517,8 @@ impl InGame {
         let edge = EDGE * self.interface.canvas.scale.max(1.0);
         let modern = self.modern();
         let key_speed = if modern { self.interface.scroll_speed } else { KEY_SCROLL };
-        let edge_on = self.interface.modern.edge_scroll && self.interface.modern.pan.is_none();
+        let edge_on =
+            self.interface.modern.edge_scroll && self.interface.modern.pan.is_none() && self.interface.focused;
         let keys = self.interface.modern.keys;
         while self.interface.scroll_time >= frame {
             self.interface.scroll_time -= frame;
@@ -826,6 +834,7 @@ impl InGame {
             return icons;
         }
         let objects = self.objects.objects();
+        let selected = IdSet::of(&self.selected);
         let add = self.interface.mods.shift_key();
         for (b, br) in listed {
             let members = soldiers(b, br);
@@ -851,7 +860,7 @@ impl InGame {
                 slot: hud::ARMY_COLUMNS + usize::from(br.number),
                 count: Some(members.len() as i32),
                 number: Some(i32::from(br.number) + 1),
-                selected: members.iter().any(|m| self.selected.contains(m)),
+                selected: members.iter().any(|&m| selected.contains(m)),
                 mark,
                 action: Some(HudCommand::ArmySelect { brigade: b as u16, add }),
                 ..Icon::default()
@@ -2038,10 +2047,11 @@ impl InGame {
         let def = self.objects.objects().definition(&t.id);
         let mut lines = Vec::new();
         let player = &world.players[usize::from(u.owner.min(7))];
-        // `FISHING a b` (NM+0x2934): fish on board of the maximum. The simulation does not
-        // fish yet, so the boat is always empty.
-        if let Some(max) = def.and_then(|d| d.get("FISHING")).and_then(|c| c.int(1)).filter(|&m| m != 0) {
-            lines.push(crate::hud::panels::format_ints(ctx.texts.get("FISHSTR"), &[0, max]));
+        // `FISHING a b` (NM+0x2934): fish on board (OB+0x6f) of the nation's maximum
+        // (upgrades raise it; Fight Back 0x62c26e reads ADC+0xe3).
+        if t.fishing.1 != 0 {
+            let max = world.adv(u.owner, u.kind).fish.1;
+            lines.push(crate::hud::panels::format_ints(ctx.texts.get("FISHSTR"), &[u.catch.0, max]));
         }
         if def.is_some_and(|d| d.has("FARM")) {
             lines.push(crate::hud::panels::format_int(ctx.texts.get("HABITAN"), player.population));
@@ -2163,6 +2173,7 @@ impl InGame {
         }
         let _ = self.keyboard(ctx);
         self.post_hints(ctx);
+        self.select_in_rectangle();
         let view = self.build_view(ctx, window);
         let hud_layers = self.interface.hud.draw(ctx, &view);
         let mut hud_draws = Vec::new();
@@ -2241,6 +2252,7 @@ impl InGame {
         };
         let objects = self.objects.objects();
         let own = self.own();
+        let selection = IdSet::of(&self.selected);
         let [vx0, vy0, vx1, vy1] = self.drawn_rect(self.window_size(), super::SPRITE_REACH);
         // Corpses get neither brackets nor a life bar (0x4bb3b1 skips objects with `Sdoxlo`).
         for u in world.units.iter().filter(|u| u.living() && u.inside_of.is_none()) {
@@ -2249,7 +2261,7 @@ impl InGame {
             if !(vx0..=vx1).contains(&x) || !(vy0..=vy1.saturating_add(1000)).contains(&(y >> 1)) {
                 continue;
             }
-            let selected = u.owner == own && self.selected.contains(&u.id);
+            let selected = u.owner == own && selection.contains(u.id);
             if !selected && !self.interface.hud.life_bars {
                 continue;
             }
@@ -2956,12 +2968,9 @@ impl InGame {
     /// selected ([`Self::correct_brigades`]).
     fn add_with_shift(&mut self, before: Vec<EntityId>) {
         if self.interface.mods.shift_key() {
-            let mut all = before;
-            for id in std::mem::take(&mut self.selected) {
-                if !all.contains(&id) {
-                    all.push(id);
-                }
-            }
+            let (mut all, mut known) = (before, IdSet::default());
+            all.retain(|&id| known.insert(id));
+            all.extend(std::mem::take(&mut self.selected).into_iter().filter(|&id| known.insert(id)));
             self.selected = all;
         }
         self.correct_brigades();
@@ -2989,13 +2998,7 @@ impl InGame {
         }
         let p = self.canvas_point(at);
         self.diplomacy.mouse_moved(p);
-        // The rectangle selects while it is drawn (0x4d6851 every event).
-        if let Some(from) = self.drag_from
-            && ((from[0] - at[0]).abs() >= CLICK_SLOP || (from[1] - at[1]).abs() >= CLICK_SLOP)
-        {
-            self.selected = self.pick(from, at);
-            self.add_with_shift(self.interface.select_before.clone());
-        }
+        self.interface.rectangle_moved = self.drag_from.is_some();
         if self.drag_from.is_none() && self.interface.hud_input {
             let view = std::mem::take(&mut self.interface.view);
             let event = self.interface.hud.drag(&view, p);
@@ -3004,6 +3007,20 @@ impl InGame {
                 let window = self.window_size();
                 self.centre_on_minimap(px, window);
             }
+        }
+    }
+
+    /// The rectangle selects while it is drawn (0x4d6851 every event; here once per picture,
+    /// since a mouse sends up to a thousand moves a second).
+    fn select_in_rectangle(&mut self) {
+        if !std::mem::take(&mut self.interface.rectangle_moved) {
+            return;
+        }
+        if let (Some(from), Some(at)) = (self.drag_from, self.cursor)
+            && ((from[0] - at[0]).abs() >= CLICK_SLOP || (from[1] - at[1]).abs() >= CLICK_SLOP)
+        {
+            self.selected = self.pick(from, at);
+            self.add_with_shift(self.interface.select_before.clone());
         }
     }
 
@@ -3201,11 +3218,8 @@ impl InGame {
             .filter(|&id| self.world.as_ref().and_then(|w| w.unit(id)).is_some_and(selectable))
             .collect();
         if mods.shift_key() {
-            for id in alive {
-                if !self.selected.contains(&id) {
-                    self.selected.push(id);
-                }
-            }
+            let mut known = IdSet::of(&self.selected);
+            self.selected.extend(alive.into_iter().filter(|&id| known.insert(id)));
             self.correct_brigades();
         } else {
             self.selected = alive;
@@ -3439,6 +3453,33 @@ fn idle(world: &acr_sim::World, player: u8, mines: bool) -> Vec<EntityId> {
         .collect()
 }
 
+/// A set of objects by id, to look up many of them in a long selection.
+#[derive(Debug, Clone, Default)]
+pub(super) struct IdSet(Vec<bool>);
+
+impl IdSet {
+    pub(super) fn of(ids: &[EntityId]) -> Self {
+        let mut set = Self::default();
+        for &id in ids {
+            set.insert(id);
+        }
+        set
+    }
+
+    pub(super) fn contains(&self, id: EntityId) -> bool {
+        self.0.get(id.0 as usize).copied().unwrap_or(false)
+    }
+
+    /// True if `id` was not in the set.
+    pub(super) fn insert(&mut self, id: EntityId) -> bool {
+        let i = id.0 as usize;
+        if i >= self.0.len() {
+            self.0.resize(i + 1, false);
+        }
+        !std::mem::replace(&mut self.0[i], true)
+    }
+}
+
 /// The distinct formations of the selected objects that are alive and not hidden, in
 /// selection order (`FormsIDS` of 0x43dbff / 0x43e0b7).
 fn selected_brigades(world: &acr_sim::World, own: u8, selected: &[EntityId]) -> Vec<u16> {
@@ -3499,10 +3540,11 @@ pub(super) fn destruct_command(world: &acr_sim::World, own: u8, selected: &[Enti
 /// appended); then `CorrectImSelectionInGroups` (0x43dbff) does the same for the formations
 /// grouped with the selected ones (`CM_DOGRP`).
 pub(super) fn corrected_selection(world: &acr_sim::World, own: u8, mut selected: Vec<EntityId>) -> Vec<EntityId> {
-    let select = |selected: &mut Vec<EntityId>, b: u16| {
+    let mut known = IdSet::of(&selected);
+    let mut select = |selected: &mut Vec<EntityId>, b: u16| {
         let Some(br) = world.brigades.get(usize::from(b)).filter(|br| br.alive && br.owner == own) else { return };
         for &m in br.members.iter().skip(2).flatten() {
-            if fighting_member(world, b, m).is_some() && !selected.contains(&m) {
+            if fighting_member(world, b, m).is_some() && known.insert(m) {
                 selected.push(m);
             }
         }
@@ -3541,12 +3583,13 @@ fn minimap_dots(world: &acr_sim::World, player: u8, selected: &[EntityId], shift
         y: (d.y << 4) >> shift,
         color: minimap::WHITE,
     });
+    let selected = IdSet::of(selected);
     world
         .units
         .iter()
         .filter(|u| u.living() && u.inside_of.is_none())
         .map(|u| {
-            let own_selected = u.owner == player && selected.contains(&u.id);
+            let own_selected = u.owner == player && selected.contains(u.id);
             let color = if own_selected { minimap::WHITE } else { minimap::PLAYER_COLORS[usize::from(u.owner % 8)] };
             Dot { x: u.pos.x >> shift, y: u.pos.y >> shift, color }
         })

@@ -3,9 +3,16 @@
 use acr_ui_protocol::Mods;
 use winit::keyboard::{Key, ModifiersState, NamedKey, SmolStr};
 
-/// The logical key of a DOM `KeyboardEvent.key` (`code` is unused for now: the game reacts to
-/// logical keys). `None` for modifiers, dead keys and the like, which the game ignores.
-pub fn dom_key(key: &str, _code: &str) -> Option<Key> {
+/// The key the game reacts to for a DOM `KeyboardEvent` (its `key` and `code`), see
+/// [`crate::digit_row`].
+pub fn game_key(key: Key, code: &str) -> Key {
+    let digit = code.strip_prefix("Digit").and_then(|d| d.parse().ok()).filter(|d| *d < 10);
+    crate::digit_row(key, digit)
+}
+
+/// The logical key of a DOM `KeyboardEvent.key`. `None` for modifiers, dead keys and the like,
+/// which the game ignores.
+pub fn dom_key(key: &str) -> Option<Key> {
     let named = match key {
         "Enter" => NamedKey::Enter,
         "Escape" => NamedKey::Escape,
@@ -69,22 +76,28 @@ mod tests {
 
     #[test]
     fn names_and_characters() {
-        assert_eq!(dom_key("Escape", "Escape"), Some(Key::Named(NamedKey::Escape)));
-        assert_eq!(dom_key(" ", "Space"), Some(Key::Named(NamedKey::Space)));
-        assert_eq!(dom_key("F12", "F12"), Some(Key::Named(NamedKey::F12)));
-        assert_eq!(dom_key("ä", "Quote"), Some(Key::Character("ä".into())));
-        assert_eq!(typed(&dom_key("A", "KeyA").unwrap()), Some("A"));
+        assert_eq!(dom_key("Escape"), Some(Key::Named(NamedKey::Escape)));
+        assert_eq!(dom_key(" "), Some(Key::Named(NamedKey::Space)));
+        assert_eq!(dom_key("F12"), Some(Key::Named(NamedKey::F12)));
+        assert_eq!(dom_key("ä"), Some(Key::Character("ä".into())));
+        assert_eq!(typed(&dom_key("A").unwrap()), Some("A"));
         for ignored in ["Shift", "Control", "Dead", "Process", "Unidentified", ""] {
-            assert_eq!(dom_key(ignored, ""), None, "{ignored}");
+            assert_eq!(dom_key(ignored), None, "{ignored}");
         }
     }
 
     #[test]
+    fn shift_and_a_digit_is_the_digit_for_the_game() {
+        let key = dom_key("!").unwrap();
+        assert_eq!(typed(&key), Some("!"));
+        assert_eq!(game_key(key, "Digit1"), Key::Character("1".into()));
+        assert_eq!(game_key(dom_key("b").unwrap(), "KeyB"), Key::Character("b".into()));
+    }
+
+    #[test]
     fn typed_umlauts_and_the_euro_sign_arrive_as_cp1252() {
-        let bytes: Vec<u8> = ["Ä", "Ö", "ü", "€"]
-            .iter()
-            .map(|c| crate::cp1252(typed(&dom_key(c, "").unwrap()).unwrap()).unwrap())
-            .collect();
+        let bytes: Vec<u8> =
+            ["Ä", "Ö", "ü", "€"].iter().map(|c| crate::cp1252(typed(&dom_key(c).unwrap()).unwrap()).unwrap()).collect();
         assert_eq!(bytes, [0xc4, 0xd6, 0xfc, 0x80]);
     }
 

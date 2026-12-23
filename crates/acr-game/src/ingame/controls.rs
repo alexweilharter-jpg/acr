@@ -10,7 +10,7 @@ use acr_render::terrain::Camera;
 use acr_sim::world::EntityId;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use super::interface::{GameKey, corrected_selection, fighting_member, formation_soldiers};
+use super::interface::{GameKey, IdSet, corrected_selection, fighting_member, formation_soldiers};
 use super::{CLICK_SLOP, InGame};
 use crate::hud::HudCommand;
 use crate::ui::Ctx;
@@ -111,7 +111,8 @@ pub(super) fn deselected(world: &acr_sim::World, own: u8, selected: &[EntityId],
     let brigades: Vec<u16> = hit.iter().filter_map(|&id| world.unit(id)?.brigade).collect();
     let in_hit_brigade =
         |id: EntityId| world.unit(id).is_some_and(|u| u.brigade.is_some_and(|b| brigades.contains(&b)));
-    selected.iter().copied().filter(|&id| !hit.contains(&id) && !in_hit_brigade(id)).collect()
+    let hit = IdSet::of(&hit);
+    selected.iter().copied().filter(|&id| !hit.contains(id) && !in_hit_brigade(id)).collect()
 }
 
 /// The selected units an icon of the selection panel or the army list stands for: a type
@@ -293,22 +294,21 @@ impl InGame {
                     .collect()
             })
         };
+        let known = IdSet::of(&self.selected);
         let chosen: Vec<u16> =
-            order.iter().copied().filter(|&b| members(b).iter().any(|m| self.selected.contains(m))).collect();
+            order.iter().copied().filter(|&b| members(b).iter().any(|&m| known.contains(m))).collect();
         let (picked, anchor) = panel_pick(&order, &chosen, self.interface.modern.army_anchor, brigade, pick);
         let mut selected = std::mem::take(&mut self.selected);
         if matches!(pick, PanelPick::One | PanelPick::Range) {
             selected.clear();
         } else {
             let out: Vec<EntityId> = order.iter().filter(|b| !picked.contains(b)).flat_map(|&b| members(b)).collect();
-            selected.retain(|id| !out.contains(id));
+            let out = IdSet::of(&out);
+            selected.retain(|&id| !out.contains(id));
         }
+        let mut known = IdSet::of(&selected);
         for b in picked {
-            for m in members(b) {
-                if !selected.contains(&m) {
-                    selected.push(m);
-                }
-            }
+            selected.extend(members(b).into_iter().filter(|&m| known.insert(m)));
         }
         self.selected = selected;
         self.interface.modern.army_anchor = anchor;
@@ -631,12 +631,22 @@ impl InGame {
         self.clamp_camera(window);
     }
 
-    /// Lets go of held keys and drags, e.g. when the window loses the focus.
+    /// Lets go of held keys and drags, e.g. when the window loses the focus. The rectangle
+    /// keeps what it has caught, a right drag gives no order.
     pub fn release_all(&mut self) {
         self.held.clear();
         self.interface.modern.keys = [false; 4];
         self.interface.modern.pan = None;
+        self.interface.modern.orbit = None;
+        self.interface.right_drag = None;
+        self.interface.hud.release();
+        self.drag_from = None;
         self.three_d.release_keys();
+    }
+
+    /// The window got or lost the focus: the cursor at its edge scrolls only with it.
+    pub fn set_focused(&mut self, focused: bool) {
+        self.interface.focused = focused;
     }
 }
 

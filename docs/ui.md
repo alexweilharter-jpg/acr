@@ -485,7 +485,7 @@ cursor is drawn anywhere in the window, also beside the menu canvas.
     `+0x62` as `%d+%d` / `%d-%d`;
   - up to 6 protections in 3 columns at (13 + 55·c, 681 + 19·r), not for buildings;
   - lines in `fn10` from (13, 680), 12 apart: `FISHSTR` ("Fisch %d/%d", the fish on board
-    `+0x6f` and `FISHING`'s second value; ACR's simulation does not fish, so 0),
+    `+0x6f` and the nation's `FISHING` maximum, Fight Back 0x62c26e),
     `HABITAN`/`MAXHABI` (population and housing,
     `FARM`), `__ARTCAP0..3` ("Max. Kanonen:%d\%d": objects of `MAXINDEPO` group i and depots ·
     `ARTDEPO` i, a line skipped if its value is 0), `INSISTR` and `MAXINSI` ("%d+%d" with

@@ -728,6 +728,7 @@ impl InGame {
     pub(super) fn pick(&self, from: [f32; 2], at: [f32; 2]) -> Vec<EntityId> {
         let Some(world) = &self.world else { return Vec::new() };
         let mut picked = self.pick_objects(from, at);
+        let mut known = interface::IdSet::of(&picked);
         let mut brigades: Vec<u16> = Vec::new();
         for u in picked.iter().filter_map(|&id| world.unit(id)) {
             if let Some(b) = u.brigade.filter(|b| !brigades.contains(b)) {
@@ -737,7 +738,7 @@ impl InGame {
         for b in brigades {
             let Some(br) = world.brigades.get(usize::from(b)) else { continue };
             for &m in br.members.iter().skip(2).flatten() {
-                if !picked.contains(&m) && interface::fighting_member(world, b, m).is_some() {
+                if interface::fighting_member(world, b, m).is_some() && known.insert(m) {
                     picked.push(m);
                 }
             }

@@ -53,7 +53,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey, SmolStr};
 use winit::window::{Fullscreen, Window, WindowId};
 
 pub enum Event {
@@ -1137,8 +1137,12 @@ impl ApplicationHandler<Event> for Game {
                 self.switch_input(input_mode::InputMode::Touch);
                 self.touch(touch, event_loop)
             }
-            WindowEvent::KeyboardInput { event: KeyEvent { logical_key, text, state, .. }, .. } => {
-                self.keyboard_input(logical_key, text.as_deref(), state, event_loop)
+            WindowEvent::KeyboardInput { event: KeyEvent { physical_key, logical_key, text, state, .. }, .. } => {
+                let digit = match physical_key {
+                    PhysicalKey::Code(code) => digit_of(code),
+                    PhysicalKey::Unidentified(_) => None,
+                };
+                self.keyboard_input(digit_row(logical_key, digit), text.as_deref(), state, event_loop)
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 self.switch_input(input_mode::InputMode::Mouse);
@@ -1148,10 +1152,13 @@ impl ApplicationHandler<Event> for Game {
                 };
                 self.mouse_wheel(lines, event_loop);
             }
-            WindowEvent::Focused(false) => {
-                // Keys and buttons released elsewhere never arrive.
+            WindowEvent::Focused(focused) => {
                 if let Mode::InGame(game) = &mut self.mode {
-                    game.release_all();
+                    // Keys and buttons released elsewhere never arrive.
+                    if !focused {
+                        game.release_all();
+                    }
+                    game.set_focused(focused);
                 }
             }
             WindowEvent::ModifiersChanged(m) => self.modifiers_changed(m.state()),
@@ -1608,6 +1615,23 @@ fn window_attributes(event_loop: &ActiveEventLoop) -> winit::window::WindowAttri
     }
 }
 
+/// The digit of a key of the digit row.
+fn digit_of(code: KeyCode) -> Option<u8> {
+    use KeyCode::*;
+    let row = [Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9];
+    row.iter().position(|&c| c == code).map(|d| d as u8)
+}
+
+/// The key the game reacts to: the digit row gives its digit (`digit`) whatever Shift and the
+/// keyboard layout make of it (`!`, `&`), as the virtual key codes the original reads. What the
+/// key types is not changed by this: that is the event's text.
+fn digit_row(key: Key, digit: Option<u8>) -> Key {
+    match (&key, digit) {
+        (Key::Character(_) | Key::Dead(_), Some(d)) => Key::Character(SmolStr::new(d.to_string())),
+        _ => key,
+    }
+}
+
 /// The byte of a typed character in the game texts' code page (CP1252 for the Western
 /// versions), as the original's `ToAscii` gives it; also `€`, `Œ`, `“` and the other
 /// characters CP1252 places in 0x80..=0x9F.
@@ -1630,7 +1654,20 @@ fn event_loop() -> Result<winit::event_loop::EventLoop<Event>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::cp1252;
+    use super::{cp1252, digit_of, digit_row};
+    use winit::keyboard::{Key, KeyCode, NamedKey};
+
+    #[test]
+    fn the_digit_row_gives_digits_with_shift_and_on_any_layout() {
+        let key = |text: &str, code| digit_row(Key::Character(text.into()), digit_of(code));
+        assert_eq!(key("!", KeyCode::Digit1), Key::Character("1".into()));
+        assert_eq!(key("&", KeyCode::Digit1), Key::Character("1".into()));
+        assert_eq!(key("0", KeyCode::Digit0), Key::Character("0".into()));
+        assert_eq!(key("a", KeyCode::KeyA), Key::Character("a".into()));
+        assert_eq!(key("7", KeyCode::Numpad7), Key::Character("7".into()));
+        let named = Key::Named(NamedKey::Enter);
+        assert_eq!(digit_row(named.clone(), Some(1)), named);
+    }
 
     #[test]
     fn typed_characters_map_to_cp1252() {

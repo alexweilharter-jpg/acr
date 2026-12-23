@@ -1400,4 +1400,32 @@ pub(crate) mod tests {
         long.push(0);
         assert!(SaveGame::decode(&long).is_err());
     }
+
+    /// A savegame damaged anywhere is an error or another game, never a crash.
+    #[test]
+    fn any_damaged_byte_is_survived() {
+        let bytes = SaveGame {
+            name: b"Fort".to_vec(),
+            time: SaveTime::default(),
+            setup: setup(),
+            tick: 900,
+            hash: 1,
+            log: Log { dialogs: vec![(3, 1), (40, 2)], ..Log::default() },
+            camera: [-5, 700],
+            selected: vec![EntityId(3), EntityId(90)],
+            groups: vec![vec![EntityId(3)], vec![]],
+            state: Some(vec![1, 2, 3]),
+        }
+        .encode();
+        for at in 0..bytes.len() {
+            let _ = SaveGame::decode(&bytes[..at]);
+            for value in [0, 1, 0x7f, 0x80, 0xff, bytes[at] ^ 1, bytes[at] ^ 0x40] {
+                let mut damaged = bytes.clone();
+                damaged[at] = value;
+                let _ = (SaveGame::decode(&damaged), SaveInfo::peek(&damaged));
+                damaged.splice(at..at + 1, [0xff; 9]);
+                let _ = SaveGame::decode(&damaged);
+            }
+        }
+    }
 }

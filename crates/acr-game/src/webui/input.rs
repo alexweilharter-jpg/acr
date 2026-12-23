@@ -54,9 +54,10 @@ pub fn apply(game: &mut Game, event_loop: &ActiveEventLoop, message: FromUi) {
                 }
                 FromUi::Key { key, code, down, mods, .. } => {
                     mods_changed(game, mods);
-                    if let Some(logical) = keys::dom_key(&key, &code) {
+                    if let Some(logical) = keys::dom_key(&key) {
                         let state = if down { ElementState::Pressed } else { ElementState::Released };
                         let text = keys::typed(&logical).map(str::to_owned);
+                        let logical = keys::game_key(logical, &code);
                         game.keyboard_input(logical, text.as_deref(), state, event_loop);
                     }
                 }

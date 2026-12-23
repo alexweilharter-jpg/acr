@@ -187,8 +187,9 @@ impl GpFile {
         let count = usize::from(read_u16(&data, 4)?);
         let dict_offset = read_u32(&data, 8)? as usize;
         let dict_len = usize::from(read_u16(&data, 12)?);
-        let dict = dict_offset..dict_offset + dict_len;
-        if dict_len > 0 && dict.end > data.len() {
+        // Files without a dictionary may leave any offset behind.
+        let dict = if dict_len == 0 { 0..0 } else { dict_offset..dict_offset + dict_len };
+        if dict.end > data.len() {
             return err(8, "dictionary out of bounds");
         }
         let offsets =
@@ -485,6 +486,15 @@ mod tests {
         }
         frames.iter().for_each(|f| data.extend(f));
         GpFile::parse(data).unwrap()
+    }
+
+    #[test]
+    fn a_file_without_a_dictionary_may_name_any_place_for_it() {
+        let mut data = b"GPAK".to_vec();
+        data.extend([0; 4]);
+        data.extend([0xFF; 4]);
+        data.extend([0; 2]);
+        assert!(GpFile::parse(data).unwrap().dictionary().is_empty());
     }
 
     #[test]
