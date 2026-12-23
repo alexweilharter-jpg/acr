@@ -11,7 +11,7 @@
     {"cmd": "click", "label": "Mission spielen!", "expect": {"screen": "SingleMission"}},
     {"cmd": "click", "label": "Mission spielen!"},
     {"cmd": "wait", "until": {"dialog": "MessageWindow"}, "timeout": 3000, "expect": {"blocking": true}},
-    {"cmd": "click", "label": "OK", "expect": [{"screen": "game"}, {"blocking": false}]},
+    {"cmd": "key", "key": "Enter", "note": "closes the message", "expect": [{"screen": "game"}, {"blocking": false}]},
     {"cmd": "wait", "ticks": 50, "expect": {"path": "tick", "ge": 50}}
   ]
 }

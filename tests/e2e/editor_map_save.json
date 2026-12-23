@@ -36,7 +36,7 @@
     {"cmd": "rclick", "label": "(FrnM18(FR))", "note": "opens the level drop-down"},
     {"cmd": "click", "label": "Ausbau Spezialmusketen kaufen"},
     {"cmd": "click", "label": "Formation +", "exact": true, "note": "the first formation"},
-    {"cmd": "click", "world": [7000, 8300]},
+    {"cmd": "click", "world": [6200, 8300], "note": "left of the editor window"},
     {"cmd": "wait", "ticks": 30},
     {"cmd": "state", "expect": [
       {"path": "state.map_objects.trees", "eq": 1},

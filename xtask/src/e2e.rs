@@ -294,6 +294,23 @@ pub fn substitute(v: &Value, vars: &HashMap<String, Value>) -> Value {
     }
 }
 
+/// Puts the labels of another language's game files into the steps: whole strings after `label`,
+/// `eq` and `contains` that are in `labels` (German to the other language).
+pub fn translate(v: &Value, labels: &HashMap<String, String>) -> Value {
+    match v {
+        Value::Array(a) => Value::Array(a.iter().map(|x| translate(x, labels)).collect()),
+        Value::Object(m) => {
+            let one = |(k, x): (&String, &Value)| {
+                let text = matches!(k.as_str(), "label" | "eq" | "contains").then(|| x.as_str()).flatten();
+                let new = text.and_then(|t| labels.get(t)).map(|t| Value::from(t.as_str()));
+                (k.clone(), new.unwrap_or_else(|| translate(x, labels)))
+            };
+            Value::Object(m.iter().map(one).collect())
+        }
+        other => other.clone(),
+    }
+}
+
 /// What the runner reports per step.
 #[derive(Debug, Clone)]
 pub struct StepReport {
@@ -429,6 +446,8 @@ pub struct Options {
     pub gpu: bool,
     /// `--ui engine|classic|touch`, given to every driver (docs/webui.md "Driver").
     pub ui: Option<String>,
+    /// `--labels FILE`: the scenarios' German labels in the language of the game files.
+    pub labels: Option<PathBuf>,
     pub list: bool,
     pub files: Vec<PathBuf>,
     pub verbose: bool,
@@ -483,9 +502,17 @@ fn write_transcript(path: &Path, report: &Report) {
 
 /// Runs the scenarios; returns whether all that ran passed.
 pub fn e2e(root: &Path, target: &Path, options: &Options, hooks: &mut dyn Hooks) -> Result<bool, String> {
+    let labels: HashMap<String, String> = match &options.labels {
+        Some(p) => std::fs::read_to_string(p)
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str(&t).map_err(|e| e.to_string()))
+            .map_err(|e| format!("{}: {e}", p.display()))?,
+        None => HashMap::new(),
+    };
     let mut scenarios = Vec::new();
     for f in scenario_files(root, options)? {
-        let s = Scenario::load(&f)?;
+        let mut s = Scenario::load(&f)?;
+        s.steps = s.steps.iter().map(|step| translate(step, &labels)).collect();
         if options.filter.as_deref().is_none_or(|flt| s.name.contains(flt)) {
             scenarios.push(s);
         }
@@ -615,6 +642,14 @@ mod tests {
 
     fn scenario(steps: Value) -> Scenario {
         Scenario::parse(&json!({"name": "t", "steps": steps}).to_string(), "x").unwrap()
+    }
+
+    #[test]
+    fn labels_are_translated_where_a_step_names_them() {
+        let labels = HashMap::from([("Optionen".to_owned(), "Options".to_owned())]);
+        let step = json!({"cmd": "click", "label": "Optionen", "note": "Optionen", "expect": [{"path": "p", "eq": "Optionen"}, {"path": "q", "eq": 3}]});
+        let want = json!({"cmd": "click", "label": "Options", "note": "Optionen", "expect": [{"path": "p", "eq": "Options"}, {"path": "q", "eq": 3}]});
+        assert_eq!(translate(&step, &labels), want);
     }
 
     #[test]

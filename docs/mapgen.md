@@ -122,7 +122,10 @@ that branch before the generator proper (`sea.rs`):
   fleets are at war from tick 0;
 - every player (a slot with a nation) gets `ShpFregat`, `ShpPinta`, `ShpPinta` of its nation (the European ones; the native nations three `ShpKanoe3`; ids carry the `(XX)` of `AI\AI.DAT`'s peasant): two players
   at the west and east end (2/5 of the map side from the middle, facing each other), more
-  on a circle around the middle; start resources from `Res.dat` as usual;
+  on a circle around the middle; start resources from `Res.dat` as usual, but at least
+  100000 iron and coal: nothing here gives more, and in Fight Back a frigate's volley costs 250
+  and 500 (range 1200..6000 px), a caravel's shot 50 and 100 (200..3000 px). With the normal 1000
+  no fleet could sink another;
 - without a peasant no AI DLL is loaded for a computer player (`Scripts::ai_dll_for`), but he
   counts as one: his ships sail as a fleet and look for the enemy ("Fleets of the computer
   players" in docs/simulation.md).

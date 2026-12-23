@@ -9,7 +9,8 @@ use crate::e2e::{self, Transport};
 use crate::{Result, jev, target_dir, workspace_root};
 
 /// Flags that take a value, to tell them from file names.
-const VALUE_FLAGS: [&str; 8] = ["--ui", "--filter", "--game-dir", "--exe", "--goal", "--steps", "--png", "--expect"];
+const VALUE_FLAGS: [&str; 9] =
+    ["--ui", "--labels", "--filter", "--game-dir", "--exe", "--goal", "--steps", "--png", "--expect"];
 
 fn flag_value(args: &[String], name: &str) -> Option<String> {
     args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone())
@@ -78,6 +79,7 @@ pub fn run_e2e(args: &[String], game_dir: Option<PathBuf>) -> Result<()> {
         build: !args.iter().any(|a| a == "--no-build"),
         gpu: args.iter().any(|a| a == "--gpu"),
         ui: flag_value(args, "--ui"),
+        labels: flag_value(args, "--labels").map(PathBuf::from),
         list: args.iter().any(|a| a == "--list"),
         files,
         verbose: args.iter().any(|a| a == "-v" || a == "--verbose"),

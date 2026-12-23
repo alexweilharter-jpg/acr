@@ -25,10 +25,19 @@ slow, expensive, and modal message boxes block it.
 cargo xtask e2e --game-dir "C:\path\to\American Conquest"
 # One scenario, with per-step timings; reuse the last build:
 cargo xtask e2e --filter build_site -v --no-build --game-dir ...
+# Against English files (Fight Back from GOG); the scenarios name buttons and units in German:
+cargo xtask e2e --labels tests/e2e/labels/en.json --game-dir ...
 # A scenario file of your own:
 cargo xtask e2e my_check.json --game-dir ...
 cargo xtask e2e --list
 ```
+
+`--labels FILE` is a table from the German label of a scenario to that of the game files (whole
+strings after `label`, `eq` and `contains`). With Fight Back's files the scenarios that need a
+mission or map of the base game cannot run: `army_list`, `columbus_forge_steady`, `formation`,
+`formation_group`, `mine_placement`, `mission_briefing`, `mission_history`, `musket_line_of_fire`,
+`touch_mine_placement`; neither can the ends of `fort_occupants` and `menu_campaign` (another first
+mission) and of `attack_ground` (the generated map has no room for the fortress there).
 
 `ACR_GAME_DIR` works instead of `--game-dir`. The runner builds the game in release mode
 and copies it to `<target>/e2e/AC-e2e.exe`, so a test run is never mistaken for a

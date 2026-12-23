@@ -1,6 +1,6 @@
 {
   "name": "sea_battle",
-  "description": "The sea battle map (#408, random map landscape 6): open water, each player's ships at opposite ends; they sail towards each other (attack move) and trade broadsides: both flagships lose life",
+  "description": "The sea battle map (#408, random map landscape 6): open water, each player's ships at opposite ends; they sail towards each other (attack move) and trade broadsides: both sides lose life, and the ammunition lasts",
   "step_timeout_s": 180,
   "steps": [
     {"cmd": "start", "random": {"nation": 1, "seed": 5, "landscape": 6}},
@@ -11,13 +11,12 @@
     ]},
     {"cmd": "command", "command": {"type": "attack_move", "units": {"owner": 0}, "x": 7680, "y": 7680}},
     {"cmd": "command", "command": {"type": "attack_move", "units": {"owner": 1}, "x": 7680, "y": 7680}},
-    {"cmd": "wait", "ticks": 5000},
-    {"cmd": "wait", "ticks": 5000},
-    {"cmd": "wait", "ticks": 5000},
+    {"cmd": "wait", "ticks": 3500},
     {"cmd": "state", "units": true, "expect": [
-      {"path": "tick", "ge": 15000},
-      {"path": "state.units.0.life", "lt": 65150},
-      {"path": "state.units.3.life", "lt": 65150}
+      {"path": "tick", "ge": 3500},
+      {"path": "state.units.2.life", "lt": 56500},
+      {"path": "state.units.4.life", "lt": 56500},
+      {"path": "state.resources.coal", "gt": 50000}
     ]}
   ]
 }

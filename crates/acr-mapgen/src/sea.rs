@@ -17,6 +17,13 @@ const DEEP: u8 = 200;
 /// `SEA2` brightness of open water (as the blank field's).
 const BRIGHT: u8 = 0x60;
 
+/// Iron and coal (their places in `RESU`) for the guns. Nobody can get more out here, and in Fight
+/// Back a frigate's volley costs 250 and 500, a caravel's shot 50 and 100: the menu's normal 1000
+/// of each were gone within minutes, and no fleet could sink another. A battle of two fleets takes
+/// about 10 000 coal; this lasts against six.
+const AMMUNITION: [usize; 2] = [4, 5];
+const ENOUGH: u32 = 100_000;
+
 /// The ships of a nation (the `(XX)` of its type ids, as in `AI\AI.DAT`), flagship first:
 /// the European nations have the frigate and caravels, the native ones war canoes. The
 /// other ship types (`ShpParom`, `ShpLodka`) carry no guns.
@@ -63,7 +70,10 @@ pub(crate) fn generate(settings: &Settings, source: &mut dyn Source) -> Result<G
     let res = crate::ResDat::parse(&res).ok_or_else(|| Error::File("Terrain\\Res.dat".into()))?;
     let ai = source.read("AI\\AI.DAT").ok_or_else(|| Error::File("AI\\AI.DAT".into()))?;
     let nations = crate::files::parse_ai_nations(&ai);
-    let amounts = res.resources.get(settings.resources as usize).map_or([0; 8], |r| r.1);
+    let mut amounts = res.resources.get(settings.resources as usize).map_or([0; 8], |r| r.1);
+    for k in AMMUNITION {
+        amounts[k] = amounts[k].max(ENOUGH);
+    }
     let size = MapSize { shift: settings.size };
     let (vw, vh) = (size.vertex_width(), size.vertex_height());
     let playable = size.playable_size();
@@ -138,6 +148,7 @@ mod tests {
         assert_eq!(map.units.len(), 6);
         assert_eq!(map.units[0].name, "ShpFregat(SP)");
         assert_eq!(map.units[3].name, "ShpKanoe3(MA)");
+        assert_eq!(map.resources.unwrap()[1], [5, 5, 5, 5, ENOUGH, ENOUGH, 0, 0], "ammunition for a whole battle");
         let west: Vec<_> = map.units.iter().filter(|u| u.nation == 0).collect();
         let east: Vec<_> = map.units.iter().filter(|u| u.nation == 1).collect();
         assert!(west.iter().all(|u| u.x >> 4 < 4000 && u.direction == 0));
