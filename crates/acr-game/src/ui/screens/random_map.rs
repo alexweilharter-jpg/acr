@@ -34,7 +34,9 @@ const ROW_H: i32 = 26;
 /// Playable nations: the entries of `NATIONS.TXT` before `#NEUTRAL` (the original has 12,
 /// Fight Back 17; ACR's derived nations add more).
 const MAX_NATIONS: usize = 32;
-const COLORS: u8 = 8;
+/// The colours to choose from. The colour is the player's number in the game, so no two
+/// players share one, and 7 is the animals' and the unowned buildings'.
+const COLORS: u8 = PLAYERS as u8;
 const TEAMS: u8 = 7;
 
 /// Option rows: label x, combo x and width, first row y, rows visible in the clip.
@@ -133,8 +135,37 @@ impl RandomMap {
         }
     }
 
-    /// Sets the combos to the choices [`LAST_CHOICES`] holds (invalid entries are skipped).
-    fn restore(&mut self, text: &str) {
+    /// Gives row `row` colour `color`; the row that has it takes the old one in exchange.
+    fn set_color(&mut self, row: usize, color: u8) {
+        let old = std::mem::replace(&mut self.colors[row], color);
+        let other = (0..self.colors.len()).find(|&i| i != row && self.colors[i] == color);
+        if let Some(i) = other {
+            self.colors[i] = old;
+        }
+        for i in [Some(row), other].into_iter().flatten() {
+            if let Kind::GpPicture { frame, .. } = &mut self.menu.d.widgets[self.rows[i].color].kind {
+                *frame = usize::from(self.colors[i]) + 1;
+            }
+        }
+    }
+
+    /// Sets the combos, colours and teams to the choices [`LAST_CHOICES`] holds (invalid
+    /// entries are skipped).
+    fn restore(&mut self, ctx: &Ctx, text: &str) {
+        for line in text.lines() {
+            if let Some(("looks", v)) = line.split_once('=') {
+                for (row, look) in v.split(',').take(self.rows.len()).enumerate() {
+                    let Some((color, team)) = look.split_once(':') else { continue };
+                    if let Some(c) = color.parse().ok().filter(|&c: &u8| c < COLORS) {
+                        self.set_color(row, c);
+                    }
+                    if let Some(t) = team.parse().ok().filter(|&t: &u8| t <= TEAMS) {
+                        self.teams[row] = t;
+                        self.set_team_text(ctx, row);
+                    }
+                }
+            }
+        }
         let d = &mut self.menu.d;
         for line in text.lines() {
             match line.split_once('=') {
@@ -205,7 +236,9 @@ impl RandomMap {
             })
             .collect();
         if let Ok(mut p) = PENDING.lock() {
-            *p = Some(format!("options={}\nplayers={}\n", options.join(","), rows.join(",")));
+            let looks: Vec<String> = self.colors.iter().zip(&self.teams).map(|(c, t)| format!("{c}:{t}")).collect();
+            *p =
+                Some(format!("options={}\nplayers={}\nlooks={}\n", options.join(","), rows.join(","), looks.join(",")));
         }
         let seed =
             web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|t| t.as_millis() as u32).unwrap_or(0);
@@ -234,7 +267,8 @@ impl RandomMap {
 }
 
 /// The profile store's file with the last random map choices: the option combos, then the
-/// player rows' control and nation combos, as `option=i,j,..` and `players=c:n,..`.
+/// player rows' control and nation combos and their colours and teams, as `options=i,j,..`,
+/// `players=c:n,..` and `looks=c:t,..`.
 pub const LAST_CHOICES: &str = "acr-randommap";
 
 static PENDING: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
@@ -391,7 +425,7 @@ impl Screen for RandomMap {
         m.d.set_hint(cancel, texts.get("SOCANCEL"));
         m.d.ok_sound = Some(super::super::dialog::sound::START);
         if let Some(text) = ctx.profiles.read(LAST_CHOICES) {
-            self.restore(&String::from_utf8_lossy(&text));
+            self.restore(ctx, &String::from_utf8_lossy(&text));
         }
     }
 
@@ -406,11 +440,7 @@ impl Screen for RandomMap {
             Some(CANCEL) => Nav::Pop,
             Some(p) if (COLOR_PARAM..COLOR_PARAM + PLAYERS as i32).contains(&p) => {
                 let row = (p - COLOR_PARAM) as usize;
-                self.colors[row] = (self.colors[row] + 1) % COLORS;
-                let id = self.rows[row].color;
-                if let Kind::GpPicture { frame, .. } = &mut self.menu.d.widgets[id].kind {
-                    *frame = usize::from(self.colors[row]) + 1;
-                }
+                self.set_color(row, (self.colors[row] + 1) % COLORS);
                 Nav::Stay
             }
             Some(p) if (TEAM_PARAM..TEAM_PARAM + PLAYERS as i32).contains(&p) => {
@@ -435,6 +465,32 @@ impl Screen for RandomMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The colour is the player's number in the game: no two rows may share one.
+    #[test]
+    fn a_taken_colour_changes_hands() {
+        let lib = crate::ui::Library::new(&[]);
+        let mut s = RandomMap::default();
+        for i in 0..PLAYERS {
+            let color = s.menu.d.add_gp_picture(&lib, 0, 0, PLAYERLIST, i + 1);
+            s.rows.push(Row { control: 0, nation: 0, color, team_text: 0 });
+            s.colors.push(i as u8);
+        }
+        let shown = |s: &RandomMap| -> Vec<u8> {
+            let frame = |r: &Row| match &s.menu.d.widgets[r.color].kind {
+                Kind::GpPicture { frame, .. } => *frame as u8 - 1,
+                _ => unreachable!(),
+            };
+            s.rows.iter().map(frame).collect()
+        };
+        s.set_color(0, 1);
+        assert_eq!(s.colors, [1, 0, 2, 3, 4, 5, 6]);
+        s.set_color(0, 2);
+        assert_eq!(s.colors, [2, 0, 1, 3, 4, 5, 6]);
+        assert_eq!(shown(&s), s.colors);
+        s.set_color(3, 3);
+        assert_eq!(shown(&s), [2, 0, 1, 3, 4, 5, 6]);
+    }
 
     #[test]
     fn parses_res_dat() {

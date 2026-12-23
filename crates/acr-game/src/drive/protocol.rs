@@ -121,6 +121,11 @@ pub enum Start {
     Random {
         nation: usize,
         opponents: usize,
+        /// The local player's colour, which is his nation's number in the world; the
+        /// opponents take the other colours in order.
+        color: u8,
+        /// The teams of the local player and the opponents, in this order; 0 or none: no team.
+        teams: Vec<u8>,
         seed: u32,
         resources: usize,
         size: usize,
@@ -662,6 +667,12 @@ pub fn parse(line: &str) -> Result<(Option<Value>, Request), String> {
                 Request::Start(Start::Random {
                     nation: uint(&r, "nation").unwrap_or(0) as usize,
                     opponents: uint(&r, "opponents").unwrap_or(1) as usize,
+                    color: uint(&r, "color").unwrap_or(0).min(6) as u8,
+                    teams: r
+                        .get("teams")
+                        .and_then(Value::as_array)
+                        .map(|t| t.iter().map(|t| t.as_u64().unwrap_or(0).min(255) as u8).collect())
+                        .unwrap_or_default(),
                     seed: uint(&r, "seed").unwrap_or(1) as u32,
                     resources: uint(&r, "resources").unwrap_or(0) as usize,
                     size: uint(&r, "size").unwrap_or(0) as usize,
@@ -949,6 +960,8 @@ mod tests {
             Request::Start(Start::Random {
                 nation: 2,
                 opponents: 1,
+                color: 0,
+                teams: Vec::new(),
                 seed: 9,
                 resources: 0,
                 size: 0,

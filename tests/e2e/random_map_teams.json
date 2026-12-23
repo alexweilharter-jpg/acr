@@ -1,0 +1,17 @@
+{
+  "name": "random_map_teams",
+  "description": "A random map played in the fourth colour with the first opponent as ally: the local player has his own units, the team is allied, and the game is won when the only enemy has nobody left, although the ally lives on",
+  "step_timeout_s": 180,
+  "steps": [
+    {"cmd": "start", "random": {"nation": 1, "seed": 5, "opponents": 2, "color": 3, "teams": [2, 2, 0]}},
+    {"cmd": "wait", "ticks": 40},
+    {"cmd": "state", "note": "the opponents have colours 0 and 1; 0 is the ally", "expect": [
+      {"path": "state.player", "eq": 3},
+      {"path": "state.population", "ge": 18},
+      {"path": "state.alliances", "eq": [9, 2, 4, 9, 16, 32, 64, 128]},
+      {"path": "state.mission.ended", "eq": null}]},
+    {"cmd": "command", "command": {"type": "destruct", "units": {"owner": 1}}},
+    {"cmd": "wait", "until": {"ended": "won"}, "timeout": 200},
+    {"cmd": "wait", "until": {"menus": true}, "timeout": 2000}
+  ]
+}

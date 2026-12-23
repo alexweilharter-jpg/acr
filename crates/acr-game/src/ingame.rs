@@ -512,8 +512,9 @@ impl InGame {
         }
     }
 
+    /// The nation of the player at this computer.
     fn local_player(&self) -> u8 {
-        self.setup.local_player as u8
+        self.setup.local_nation()
     }
 
     /// Starts on the local player's units, else in the middle of the map.
@@ -848,7 +849,7 @@ impl InGame {
                         terrain,
                         &self.objects,
                         self.mission.fog(),
-                        self.setup.local_player as u8,
+                        self.setup.local_nation(),
                         self.interface.hud.life_bars,
                         &mut self.shouts.borrow_mut(),
                     );

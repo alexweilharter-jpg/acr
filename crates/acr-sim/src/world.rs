@@ -1206,6 +1206,16 @@ impl World {
         crate::piles::forget(self, id.0 as usize);
     }
 
+    /// Allies the nations: bit `q` of `masks[p]` is set when `q` is `p`'s ally (himself
+    /// included). Every object takes its owner's mask. While scripts run, they hand their own
+    /// masks over every tick.
+    pub fn set_alliances(&mut self, masks: [u8; PLAYERS]) {
+        self.nation_mask = masks;
+        for u in &mut self.units {
+            u.nmask = masks[usize::from(u.owner) & 7];
+        }
+    }
+
     /// The occupancy grid as the units on the map would give it: every living unit that is
     /// not aboard, inside or walking freely ([`Unit::unlimited`]) reserves its box. For
     /// checks: a cell taken in [`World::occupancy`] and free here blocks the way for good.

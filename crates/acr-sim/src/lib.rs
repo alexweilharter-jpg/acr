@@ -64,6 +64,7 @@ pub mod states;
 pub mod tech;
 pub mod trig;
 pub mod upgrade;
+pub mod victory;
 pub mod weapon;
 pub mod world;
 pub mod wounds;

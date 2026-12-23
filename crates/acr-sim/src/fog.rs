@@ -6,7 +6,7 @@
 //! kept outside [`World`] and its state hash: the host owns one `Fog` for the local player.
 
 use crate::command::PlayerId;
-use crate::world::World;
+use crate::world::{Unit, World};
 use serde::{Deserialize, Serialize};
 
 /// Value a stamp writes.
@@ -83,10 +83,11 @@ impl Fog {
     }
 
     /// Per tick: every living object of `viewer` stamps its `VISION` pattern at its screen
-    /// position (`y − 2·height`, so hills shift the spot north). The original does the same
-    /// for allies outside missions; ACR has no alliances yet, so only `viewer`'s own units.
-    pub fn reveal(&mut self, world: &World, viewer: PlayerId) {
-        for u in world.units_of(viewer) {
+    /// position (`y − 2·height`, so hills shift the spot north). `allies`: so do the objects
+    /// of his allies (the original's games without a mission script).
+    pub fn reveal(&mut self, world: &World, viewer: PlayerId, allies: bool) {
+        let seen = |u: &&Unit| u.owner == viewer || (allies && u.nmask >> (viewer & 7) & 1 != 0);
+        for u in world.living().filter(seen) {
             let t = world.catalog.get(u.kind);
             if t.vision > 8 {
                 continue;

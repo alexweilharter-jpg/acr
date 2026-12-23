@@ -1532,7 +1532,9 @@ for random maps.
 ## Open questions
 
 - The colour and team fields of the random map screen cycle on click; the original's
-  exact interaction (and the "X" next to the flag) is not verified.
+  exact interaction (and the "X" next to the flag) is not verified. In ACR a colour another
+  row has changes hands: the colour is the player's number in the game (0..6; 7 is the
+  animals' and the unowned buildings'), so two rows with one colour would be one player.
 - Campaign progress (missions opened by finishing others) is not kept.
 - Multiplayer and the editor are not rebuilt. Recordings (`.rec`) and the original's
   savegames (`KASF`) cannot be loaded; `AUTO.sav` (autosave) is not written.

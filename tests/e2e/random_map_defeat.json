@@ -1,0 +1,13 @@
+{
+  "name": "random_map_defeat",
+  "description": "A random map is lost when the local player has neither peasants nor soldiers left",
+  "step_timeout_s": 180,
+  "steps": [
+    {"cmd": "start", "random": {"nation": 1, "seed": 5}},
+    {"cmd": "wait", "ticks": 40},
+    {"cmd": "state", "expect": [{"path": "state.mission.ended", "eq": null}]},
+    {"cmd": "command", "command": {"type": "destruct", "units": {"owner": 0}}},
+    {"cmd": "wait", "until": {"ended": "lost"}, "timeout": 200},
+    {"cmd": "wait", "until": {"menus": true}, "timeout": 2000}
+  ]
+}

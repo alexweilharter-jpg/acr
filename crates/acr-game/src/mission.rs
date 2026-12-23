@@ -16,6 +16,7 @@ use acr_formats::M3dMap;
 use acr_formats::string_table::Texts;
 use acr_mission::saved::SavedScripts;
 use acr_mission::{MissionEvent, ScriptSetup, Scripts};
+use acr_sim::victory::{self, Rule as EndRule};
 use acr_sim::{Command, World};
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +56,7 @@ pub struct MissionLink {
     dip_files: Vec<String>,
     /// Computer players of a random map (nations).
     computers: Vec<u8>,
+    /// The nation of the player at this computer.
     local_player: u8,
     /// The local player's fog of war: stamped and blurred once per tick from the world and
     /// the scripts' light spots, read by `GetFogSpotVisibility` and drawn by the game.
@@ -63,8 +65,10 @@ pub struct MissionLink {
     open_fog: bool,
     /// The world tick the fog was last updated for.
     fog_tick: Option<u64>,
-    /// The player whose fog it is (`GameSetup::local_player`).
-    viewer: u8,
+    /// A random map: the alliances of its teams.
+    teams: Option<[u8; 8]>,
+    /// The rule a game without a script ends by; `None` when nobody can win or lose it so.
+    end_rule: Option<EndRule>,
     difficulty: [u8; 8],
     scripts: Option<Scripts>,
     /// AI DLLs to load once their files are there.
@@ -162,25 +166,24 @@ impl MissionLink {
         per_nation[..7].fill(difficulty.min(3) as u8);
         // Random maps put player k's units in nation `color` (random_map.rs).
         let random = matches!(setup.kind, GameKind::RandomMap(_) | GameKind::Blank(_));
-        let nation_of = |i: usize| if random { setup.players.get(i).map_or(i as u8, |p| p.color) } else { i as u8 };
         let computers = setup
             .players
             .iter()
             .enumerate()
             // ACR's missions play their computer players themselves ([`AcrMission::orders`]).
             .filter(|(_, p)| matches!(p.control, Control::Computer(_)) && !matches!(setup.kind, GameKind::Acr(_)))
-            .map(|(i, _)| nation_of(i))
+            .map(|(i, _)| setup.nation_of(i))
             .collect();
         // Random maps: every computer player plays at its own combo value (the original's
         // 0x5b4a60 passes it to `StartAI`, which stores it in `City+0x183`, 0x565b28).
         if random {
             for (i, p) in setup.players.iter().enumerate() {
                 if let Control::Computer(d) = p.control {
-                    per_nation[usize::from(nation_of(i) & 7)] = d.index() as u8;
+                    per_nation[usize::from(setup.nation_of(i) & 7)] = d.index() as u8;
                 }
             }
         }
-        let local_player = nation_of(setup.local_player);
+        let local_player = setup.local_nation();
         Self {
             acr: if let GameKind::Acr(m) = setup.kind { Some(m) } else { None },
             script,
@@ -198,7 +201,15 @@ impl MissionLink {
                 GameKind::RandomMap(m) => m.no_fog,
                 _ => false,
             },
-            viewer: setup.local_player as u8,
+            teams: matches!(setup.kind, GameKind::RandomMap(_)).then(|| setup.team_alliances()),
+            // Alone or among allies only the original would show WINNER at once; here the game
+            // goes on.
+            end_rule: match &setup.kind {
+                GameKind::RandomMap(m) if setup.has_enemy() => {
+                    Some(if m.landscape == usize::from(acr_mapgen::SEA_LANDSCAPE) { EndRule::Sea } else { EndRule::Land })
+                }
+                _ => None,
+            },
             difficulty: per_nation,
             scripts: None,
             pending_ais: Vec::new(),
@@ -304,6 +315,9 @@ impl MissionLink {
         if self.acr.is_some() {
             return Vec::new();
         }
+        if let Some(teams) = self.teams {
+            world.set_alliances(teams);
+        }
         if self.script.is_none()
             && let Some(dll) = map.mission_dll.clone().filter(|d| !d.is_empty())
         {
@@ -320,6 +334,9 @@ impl MissionLink {
         let texts = self.texts.as_deref().and_then(|t| self.file(t)).unwrap_or_default().to_vec();
         let setup = ScriptSetup { difficulty: self.difficulty, local_player: self.local_player };
         let mut scripts = Scripts::new(map, world, &texts, setup);
+        if let Some(teams) = self.teams {
+            scripts.set_alliances(teams);
+        }
         let mut strings = Texts::default();
         for p in &self.text_sources {
             if let Some(b) = self.file(p) {
@@ -363,8 +380,6 @@ impl MissionLink {
         self.request(self.pending_ais.iter().map(|(_, p)| p.clone()).collect())
     }
 
-    /// Runs the scripts for the next tick; `None` while the game must stand still (a page or
-    /// question is open). After the end of the game the world goes on without scripts.
     /// Sets the nations' alliance masks of the scripts' state (the editor's "Kampf" rule), which
     /// they copy to the world every tick.
     pub fn set_alliances(&mut self, masks: [u8; 8]) {
@@ -373,6 +388,8 @@ impl MissionLink {
         }
     }
 
+    /// Runs the scripts for the next tick; `None` while the game must stand still (a page or
+    /// question is open). After the end of the game the world goes on without scripts.
     pub fn before_step(&mut self, world: &mut World) -> Option<Vec<Command>> {
         if !self.pending.is_empty() {
             return None;
@@ -387,6 +404,14 @@ impl MissionLink {
                 self.ended_at = self.clock;
             }
             return Some(if self.ended.is_some() { Vec::new() } else { mission.orders(world) });
+        }
+        if let Some(rule) = self.end_rule
+            && self.ended.is_none()
+            && world.tick.0 != 0
+            && world.tick.0.is_multiple_of(victory::PERIOD)
+        {
+            self.ended = victory::verdict(world, self.local_player, rule);
+            self.ended_at = self.clock;
         }
         // Deterministic start: the world does not move before the scripts run (they would
         // otherwise start at a tick that depends on file loading).
@@ -595,7 +620,8 @@ impl MissionLink {
             Some(fog) => fog,
             None => acr_sim::fog::Fog::new(world.map.shift),
         };
-        fog.reveal(world, self.viewer);
+        // Allies share their view outside missions (docs/simulation.md, "Fog of war").
+        fog.reveal(world, self.local_player, self.teams.is_some());
         fog.light_spots = light_spots;
         fog.blur(world);
         if self.open_fog {
@@ -625,7 +651,6 @@ impl MissionLink {
         self.fog().filter(|_| !self.open_fog)
     }
 
-    /// Files requested while running (AI DLLs started by the mission).
     /// The script's light spots (`SetLightSpot`) for the fog: `(x, y, kind)` of the used
     /// slots (x ≠ 0, as 0x55a2f1 checks); kinds outside 0..=7 stamp like 8.
     pub fn light_spots(&self) -> [Option<(i32, i32, u8)>; acr_mission::state::LIGHT_SPOTS] {
@@ -638,6 +663,7 @@ impl MissionLink {
         out
     }
 
+    /// Files requested while running (AI DLLs started by the mission).
     pub fn take_requests(&mut self) -> Vec<String> {
         std::mem::take(&mut self.new_requests)
     }
@@ -681,5 +707,33 @@ mod tests {
         };
         let link = MissionLink::new(&setup);
         assert_eq!(link.difficulty, [4, 1, 1, 1, 1, 0, 1, 0]);
+        // The player at this computer plays the nation of his colour too.
+        assert_eq!((setup.local_nation(), link.local_player), (2, 2));
+    }
+
+    /// Teams ally the nations of their players' colours; a game without an enemy never ends.
+    #[test]
+    fn teams_of_a_random_map_are_allies() {
+        let player = |color, team, control| PlayerSetup { name: Vec::new(), nation: 0, color, team, control };
+        let computer = Control::Computer(Difficulty::Normal);
+        let mut setup = GameSetup {
+            kind: GameKind::RandomMap(RandomMapSetup::default()),
+            players: vec![
+                player(3, 2, Control::Human),
+                player(0, 0, computer),
+                player(5, 2, computer),
+                player(1, 0, computer),
+            ],
+            local_player: 0,
+            rules: Default::default(),
+        };
+        // Colours 3 and 5 are team 2; "X" (0) is no team, so colours 0 and 1 fight each other.
+        assert_eq!(setup.team_alliances(), [1, 2, 4, 0b10_1000, 16, 0b10_1000, 64, 128]);
+        let link = MissionLink::new(&setup);
+        assert_eq!((link.teams, link.end_rule), (Some(setup.team_alliances()), Some(EndRule::Land)));
+        setup.players.iter_mut().for_each(|p| p.team = 1);
+        assert_eq!(MissionLink::new(&setup).end_rule, None);
+        setup.players.truncate(1);
+        assert_eq!(MissionLink::new(&setup).end_rule, None);
     }
 }

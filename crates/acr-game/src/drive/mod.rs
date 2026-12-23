@@ -1089,6 +1089,8 @@ impl Driver {
                     Start::Random {
                         nation,
                         opponents,
+                        color,
+                        teams,
                         seed,
                         resources,
                         size,
@@ -1104,19 +1106,20 @@ impl Driver {
                         formation_attack,
                         dart_fire,
                     } => {
+                        let team = |i: usize| teams.get(i).copied().unwrap_or(0);
                         let mut players = vec![PlayerSetup {
                             name: b"Driver".to_vec(),
                             nation,
-                            color: 0,
-                            team: 0,
+                            color,
+                            team: team(0),
                             control: Control::Human,
                         }];
-                        for i in 0..opponents.min(6) {
+                        for (i, color) in (0..7).filter(|&c| c != color).take(opponents).enumerate() {
                             players.push(PlayerSetup {
                                 name: Vec::new(),
                                 nation: (nation + 1 + i) % 6,
-                                color: i as u8 + 1,
-                                team: 0,
+                                color,
+                                team: team(i + 1),
                                 control: Control::Computer(ui::Difficulty::from_index(difficulty)),
                             });
                         }

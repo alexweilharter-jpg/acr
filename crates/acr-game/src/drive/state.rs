@@ -83,6 +83,7 @@ pub fn state(
         m.insert("orbit".into(), json!({"yaw_deg": o.yaw.to_degrees(), "pitch_deg": o.pitch.to_degrees()}));
     }
     m.insert("player".into(), me.into());
+    m.insert("alliances".into(), json!(world.nation_mask));
     m.insert("resources".into(), resources.into());
     m.insert("population".into(), player.population.into());
     m.insert("housing".into(), player.housing.into());
@@ -477,6 +478,7 @@ pub fn build(world: &World, player: u8, sel: &[EntityId], v: &Value) -> Result<V
             kind: v.get("kind").and_then(Value::as_str).ok_or("missing \"kind\"")?.to_owned(),
         }),
         "disband" => one(Command::Disband { player, officer: id(v, "officer")? }),
+        "destruct" => one(Command::Destruct { player, units: units()? }),
         other => Err(format!("unknown command type {other:?}")),
     }
 }

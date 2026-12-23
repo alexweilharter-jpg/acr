@@ -75,11 +75,7 @@ pub fn masks(mode: Mode, team: &[u8; 8]) -> [u8; 8] {
 
 /// Sets the nations' masks and every object's.
 pub fn apply(world: &mut World, mode: Mode, team: &[u8; 8]) {
-    world.nation_mask = masks(mode, team);
-    let masks = world.nation_mask;
-    for u in &mut world.units {
-        u.nmask = masks[usize::from(u.owner) & 7];
-    }
+    world.set_alliances(masks(mode, team));
 }
 
 /// The next owner after `local` (wrapping) that has a living unit, or `local` when no other has.
