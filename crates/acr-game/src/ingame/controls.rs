@@ -636,12 +636,17 @@ impl InGame {
     pub fn release_all(&mut self) {
         self.held.clear();
         self.interface.modern.keys = [false; 4];
+        self.three_d.release_keys();
+        self.release_drags();
+    }
+
+    /// Lets go of the mouse buttons' drags, as [`Self::release_all`].
+    pub fn release_drags(&mut self) {
         self.interface.modern.pan = None;
         self.interface.modern.orbit = None;
         self.interface.right_drag = None;
         self.interface.hud.release();
         self.drag_from = None;
-        self.three_d.release_keys();
     }
 
     /// The window got or lost the focus: the cursor at its edge scrolls only with it.

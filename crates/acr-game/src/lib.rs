@@ -842,7 +842,12 @@ impl Game {
         let file = ui::screens::save_load::file_name(name);
         match self.ui.saves_mut().write(&file, &save.encode()) {
             Ok(()) => log::info!("saved {file} at tick {}", save.tick),
-            Err(e) => log::error!("cannot save {file}: {e}"),
+            Err(e) => {
+                log::error!("cannot save {file}: {e}");
+                if let Mode::InGame(game) = &mut self.mode {
+                    game.save_failed();
+                }
+            }
         }
     }
 
@@ -1368,6 +1373,13 @@ impl Game {
             };
             self.game_mouse(result, event_loop);
             return;
+        }
+        // A window of the mission opened while a button was held: the game does not see it
+        // released, and must not go on with the rectangle or the order after the window.
+        if let Mode::InGame(game) = &mut self.mode
+            && state == ElementState::Released
+        {
+            game.release_drags();
         }
         if button == MouseButton::Left {
             #[cfg(target_arch = "wasm32")]

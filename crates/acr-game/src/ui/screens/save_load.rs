@@ -37,6 +37,9 @@ pub struct Entry {
     pub info: SaveInfo,
 }
 
+/// More than a savegame's name and date take; the rest of the file is the game, megabytes.
+const HEADER: usize = 4096;
+
 /// The savegames of the store, newest first.
 pub fn entries(ctx: &Ctx) -> Vec<Entry> {
     let mut out: Vec<Entry> = ctx
@@ -44,7 +47,7 @@ pub fn entries(ctx: &Ctx) -> Vec<Entry> {
         .list()
         .into_iter()
         .filter_map(|file| {
-            let info = SaveInfo::peek(&ctx.saves.read(&file)?)?;
+            let info = SaveInfo::peek(&ctx.saves.head(&file, HEADER)?)?;
             Some(Entry { file, info })
         })
         .collect();
@@ -156,6 +159,8 @@ pub struct LoadGame {
     records: Option<(Lists, WidgetId, WidgetId)>,
     ok: WidgetId,
     chosen: WidgetId,
+    /// The savegame that could not be read: said in place of its name.
+    unreadable: Option<usize>,
 }
 
 impl LoadGame {
@@ -178,6 +183,7 @@ impl LoadGame {
             records: None,
             ok: 0,
             chosen: 0,
+            unreadable: None,
         }
     }
 
@@ -309,7 +315,14 @@ impl Screen for LoadGame {
         self.menu.d.list_mut(active.dates).cur = cur;
         let pick = selected(&self.menu, active.names);
         self.menu.d.widgets[self.ok].enabled = pick.is_some();
-        let text = pick.map(|i| self.menu.d.list(active.names).items[i].clone()).unwrap_or_default();
+        if pick != self.unreadable {
+            self.unreadable = None;
+        }
+        let text = match pick {
+            Some(_) if self.unreadable.is_some() => b"Datei besch\xe4digt".to_vec(),
+            Some(i) => self.menu.d.list(active.names).items[i].clone(),
+            None => Vec::new(),
+        };
         set_text(&mut self.menu, self.chosen, &text);
         Nav::Stay
     }
@@ -325,9 +338,14 @@ impl Screen for LoadGame {
                     Some(Ok(save)) => Nav::Load(Box::new(save)),
                     Some(Err(e)) => {
                         log::error!("{file}: {e}");
+                        self.unreadable = Some(i);
                         Nav::Stay
                     }
-                    None => Nav::Stay,
+                    None => {
+                        log::error!("{file}: cannot be read");
+                        self.unreadable = Some(i);
+                        Nav::Stay
+                    }
                 }
             }
             Some(CANCEL) => Nav::Pop,

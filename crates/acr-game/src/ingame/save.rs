@@ -237,6 +237,13 @@ impl InGame {
         true
     }
 
+    /// The save dialog could not write its file: said over the map, or the player would count on
+    /// a savegame that is not there.
+    pub fn save_failed(&mut self) {
+        self.save.warning =
+            Some((b"Der Spielstand konnte nicht gespeichert werden (siehe acr.log).".to_vec(), WARNING_SECONDS));
+    }
+
     /// The warning over the map (1024 × 768 canvas).
     pub(super) fn save_overlay(&self, out: &mut Vec<crate::ui::draw::Draw>) {
         if let Some((text, _)) = &self.save.warning {

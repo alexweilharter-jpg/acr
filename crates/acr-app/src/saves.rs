@@ -11,6 +11,12 @@ pub trait SaveStore {
     /// Names of all stored savegames.
     fn list(&self) -> Vec<String>;
     fn read(&self, name: &str) -> Option<Vec<u8>>;
+    /// The first `len` bytes of a file (all of a shorter one), for lists of many files.
+    fn head(&self, name: &str, len: usize) -> Option<Vec<u8>> {
+        let mut bytes = self.read(name)?;
+        bytes.truncate(len);
+        Some(bytes)
+    }
     fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), String>;
 }
 
@@ -76,6 +82,13 @@ impl SaveStore for FolderSaves {
 
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         std::fs::read(self.path(name)).ok()
+    }
+
+    fn head(&self, name: &str, len: usize) -> Option<Vec<u8>> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(self.path(name)).ok()?.take(len as u64).read_to_end(&mut bytes).ok()?;
+        Some(bytes)
     }
 
     fn write(&mut self, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -234,6 +247,7 @@ mod tests {
         s.write("a", b"1").unwrap();
         assert_eq!(s.list(), ["a", "b"]);
         assert_eq!(s.read("a").unwrap(), b"1");
+        assert_eq!((s.head("a", 0), s.head("a", 9)), (Some(vec![]), Some(b"1".to_vec())));
         assert!(s.read("c").is_none());
     }
 
@@ -246,6 +260,7 @@ mod tests {
         saves.write("a", b"long first version").unwrap();
         saves.write("a", b"second").unwrap();
         assert_eq!(saves.read("a").as_deref(), Some(&b"second"[..]));
+        assert_eq!((saves.head("a", 3), saves.head("a", 99)), (Some(b"sec".to_vec()), saves.read("a")));
         assert_eq!(saves.list(), ["a"]);
         assert_eq!(std::fs::read_dir(dir.join("Save")).unwrap().count(), 1);
         assert!(saves.write("b/c", b"").is_err());
