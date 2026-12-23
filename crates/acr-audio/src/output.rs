@@ -70,8 +70,26 @@ impl AudioOutput {
         Ok(Self { stream, mixer, health })
     }
 
+    /// Opens the default device; an error if there is none.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start() -> Result<Self, String> {
+        Self::launch(false)
+    }
+
+    /// Like [`AudioOutput::start`], but without a device the output waits for one (headphones
+    /// plugged in later); the mixer is silent until then.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn start_or_wait() -> Result<Self, String> {
+        Self::launch(true)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub fn start_or_wait() -> Result<Self, String> {
+        Self::start()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn launch(wait: bool) -> Result<Self, String> {
         let mixer = Arc::new(Mutex::new(Mixer::new(48_000)));
         let health = Arc::new(Health::default());
         let stop = Arc::new(AtomicBool::new(false));
@@ -79,7 +97,7 @@ impl AudioOutput {
         let (m, h, s) = (mixer.clone(), health.clone(), stop.clone());
         let handle = std::thread::Builder::new()
             .name("acr-audio".into())
-            .spawn(move || device_thread(&m, &h, &s, &tx))
+            .spawn(move || device_thread(&m, &h, &s, &tx, wait))
             .map_err(|e| e.to_string())?;
         match rx.recv() {
             Ok(Ok(())) => Ok(Self { thread: Some((stop, handle)), mixer, health }),
@@ -141,18 +159,32 @@ impl Drop for AudioOutput {
 }
 
 /// The audio thread: opens the stream (reporting the first result on `started`), keeps it,
-/// reopens it after a lost device every 2 s until that works, and ends on `stop`.
+/// reopens it after a lost device every 2 s until that works, and ends on `stop`. Without a
+/// device at the start it ends too, unless it should `wait` for one.
 #[cfg(not(target_arch = "wasm32"))]
 fn device_thread(
     mixer: &Arc<Mutex<Mixer>>,
     health: &Arc<Health>,
     stop: &AtomicBool,
     started: &std::sync::mpsc::Sender<Result<(), String>>,
+    wait: bool,
 ) {
+    let set_lost = |lost| {
+        if let Ok(mut m) = mixer.lock() {
+            m.set_lost(lost);
+        }
+    };
+    let mut lost = false;
     let mut stream = match open(mixer, health) {
         Ok(s) => {
             let _ = started.send(Ok(()));
             Some(s)
+        }
+        Err(e) if wait => {
+            log::warn!("no audio: {e}; waiting for a device");
+            health.broken.store(true, Ordering::Relaxed);
+            let _ = started.send(Ok(()));
+            None
         }
         Err(e) => {
             let _ = started.send(Err(e));
@@ -161,6 +193,7 @@ fn device_thread(
     };
     let mut last_try = std::time::Instant::now();
     let mut paused = false;
+    let mut failed = String::new();
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(std::time::Duration::from_millis(100));
         if let (Some(change), Some(s)) = (pause_change(health.paused.load(Ordering::Relaxed), paused), &stream) {
@@ -173,7 +206,14 @@ fn device_thread(
                 }
             }
         }
-        if !health.broken.load(Ordering::Relaxed) || last_try.elapsed().as_secs_f32() < 2.0 {
+        if !health.broken.load(Ordering::Relaxed) {
+            continue;
+        }
+        if !lost {
+            lost = true;
+            set_lost(true);
+        }
+        if last_try.elapsed().as_secs_f32() < 2.0 {
             continue;
         }
         last_try = std::time::Instant::now();
@@ -185,8 +225,15 @@ fn device_thread(
                 // A new stream plays.
                 paused = false;
                 health.broken.store(false, Ordering::Relaxed);
+                (lost, failed) = (false, String::new());
+                set_lost(false);
             }
-            Err(e) => log::warn!("audio: cannot reopen the output: {e}"),
+            // Said once, not every 2 s for a whole game without a device.
+            Err(e) if e != failed => {
+                log::warn!("audio: cannot reopen the output: {e}");
+                failed = e;
+            }
+            Err(_) => {}
         }
     }
 }

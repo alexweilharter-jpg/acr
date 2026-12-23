@@ -56,6 +56,8 @@ pub struct Mixer {
     /// The output is paused (the app is in the background): new sounds are dropped, so they
     /// do not pile up and all play at once on return, and [`Mixer::render`] gives silence.
     paused: bool,
+    /// No device plays the mix ([`Mixer::set_lost`]).
+    lost: bool,
 }
 
 /// What the mixer rendered since the meter was last read.
@@ -85,6 +87,7 @@ impl Mixer {
             duck_level: 0.0,
             duck_gain: 1.0,
             paused: false,
+            lost: false,
         }
     }
 
@@ -92,6 +95,16 @@ impl Mixer {
     /// sound that is not there), playing sounds and the music keep their place.
     pub fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
+    }
+
+    /// The output device is gone (or there again). Meanwhile effects end at once instead of
+    /// waiting for the new device, where they would all sound together; loops and the music
+    /// keep their place.
+    pub fn set_lost(&mut self, lost: bool) {
+        self.lost = lost;
+        if lost {
+            self.voices.retain(|v| v.looping);
+        }
     }
 
     pub fn paused(&self) -> bool {
@@ -109,33 +122,35 @@ impl Mixer {
 
     /// Starts a sound. `pan` ranges from -1 (left) to 1 (right).
     pub fn play(&mut self, sound: Sound, volume: f32, pan: f32) -> VoiceId {
-        let id = VoiceId(self.next_id);
-        self.next_id += 1;
-        if self.paused {
-            return id;
-        }
-        self.meter.started += 1;
-        let gain = gains(volume, pan);
-        self.voices.push(Voice {
-            id,
-            sound,
-            position: 0.0,
-            gain,
-            looping: false,
-            level: 1.0,
-            target: 1.0,
-            ramp: 0.0,
-            ambient: false,
-        });
-        id
+        self.start(sound, volume, pan, |_| {})
     }
 
     /// Starts an ambience sound (a thunder roll, a drip): like [`Mixer::play`], but it ducks
     /// under the other effects.
     pub fn play_ambient(&mut self, sound: Sound, volume: f32, pan: f32) -> VoiceId {
-        let id = self.play(sound, volume, pan);
-        if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
-            v.ambient = true;
+        self.start(sound, volume, pan, |v| v.ambient = true)
+    }
+
+    /// Starts a voice that `set` makes a loop or ambience; none while the output is paused, and
+    /// only loops while there is no device.
+    fn start(&mut self, sound: Sound, volume: f32, pan: f32, set: impl FnOnce(&mut Voice)) -> VoiceId {
+        let id = VoiceId(self.next_id);
+        self.next_id += 1;
+        let mut voice = Voice {
+            id,
+            sound,
+            position: 0.0,
+            gain: gains(volume, pan),
+            looping: false,
+            level: 1.0,
+            target: 1.0,
+            ramp: 0.0,
+            ambient: false,
+        };
+        set(&mut voice);
+        if !self.paused && (voice.looping || !self.lost) {
+            self.meter.started += 1;
+            self.voices.push(voice);
         }
         id
     }
@@ -149,24 +164,19 @@ impl Mixer {
     /// `fade` seconds. The loop runs from the last frame straight into the first, so the
     /// sound should be made seamless. It is ambience: it ducks under the other effects.
     pub fn play_looped(&mut self, sound: Sound, volume: f32, fade: f32) -> VoiceId {
-        let id = self.play_ambient(sound, volume, 0.0);
         let ramp = self.ramp(fade);
-        if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
+        self.start(sound, volume, 0.0, |v| {
+            v.ambient = true;
             v.looping = true;
             v.level = if ramp < 1.0 { 0.0 } else { 1.0 };
             v.ramp = ramp;
-        }
-        id
+        })
     }
 
     /// Starts a sound like [`Mixer::play`] that loops until [`Mixer::stop`] (a crowd's din);
     /// unlike [`Mixer::play_looped`] it is no ambience and does not duck.
     pub fn play_repeating(&mut self, sound: Sound, volume: f32, pan: f32) -> VoiceId {
-        let id = self.play(sound, volume, pan);
-        if let Some(v) = self.voices.iter_mut().find(|v| v.id == id) {
-            v.looping = true;
-        }
-        id
+        self.start(sound, volume, pan, |v| v.looping = true)
     }
 
     /// Changes a playing voice's volume and pan.
@@ -381,6 +391,20 @@ mod tests {
         m.set_paused(false);
         m.render(&mut out, 2);
         assert!(m.is_playing(kept) && out.iter().all(|s| (s - 0.5).abs() < 1e-6));
+    }
+
+    #[test]
+    fn effects_do_not_wait_for_a_new_device() {
+        let mut m = Mixer::new(100);
+        let long = || sound(100, &[16384; 100]);
+        let (shot, crowd) = (m.play(long(), 1.0, 0.0), m.play_repeating(long(), 1.0, 0.0));
+        m.set_lost(true);
+        let (thunder, rain) = (m.play_ambient(long(), 1.0, 0.0), m.play_looped(long(), 1.0, 0.0));
+        m.set_lost(false);
+        assert!(!m.is_playing(shot) && !m.is_playing(thunder));
+        assert!(m.is_playing(crowd) && m.is_playing(rain));
+        let next = m.play(long(), 1.0, 0.0);
+        assert!(m.is_playing(next));
     }
 
     #[test]

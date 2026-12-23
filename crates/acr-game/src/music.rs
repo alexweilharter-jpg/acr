@@ -89,7 +89,7 @@ impl Audio {
         if self.output.is_some() {
             return;
         }
-        match AudioOutput::start() {
+        match AudioOutput::start_or_wait() {
             Ok(output) => {
                 log::info!("audio: output started");
                 self.output = Some(output);
