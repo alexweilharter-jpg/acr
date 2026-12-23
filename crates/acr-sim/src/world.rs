@@ -1206,6 +1206,20 @@ impl World {
         crate::piles::forget(self, id.0 as usize);
     }
 
+    /// The occupancy grid as the units on the map would give it: every living unit that is
+    /// not aboard, inside or walking freely ([`Unit::unlimited`]) reserves its box. For
+    /// checks: a cell taken in [`World::occupancy`] and free here blocks the way for good.
+    pub fn reserved(&self) -> LockMap {
+        let mut m = LockMap::new(self.occupancy.width, self.occupancy.height);
+        for u in &self.units {
+            let standing = u.living() && !u.building && u.inside_of.is_none() && !u.unlimited;
+            if standing && self.catalog.get(u.kind).mobile() {
+                m.set_bar(u.cell.0, u.cell.1, u.lx);
+            }
+        }
+        m
+    }
+
     /// Advances the world by one tick: applies the commands in order, then runs every unit
     /// once, player by player (`LongProcesses`, 0x5112aa).
     pub fn step(&mut self, commands: &[Command]) {

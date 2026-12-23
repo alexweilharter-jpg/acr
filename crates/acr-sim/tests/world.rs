@@ -6,7 +6,7 @@ use acr_formats::defs::{OrderGroups, OrderList, UnitDef};
 use acr_sim::catalog::{Catalog, ObjectType};
 use acr_sim::formation::Formations;
 use acr_sim::map::MapGrid;
-use acr_sim::world::EntityId;
+use acr_sim::world::{EntityId, Order};
 use acr_sim::{Command, Pos, TypeId, World};
 
 const MUSKETEER: &str = "NAME Mus\r\nUSERLC 0 G SHADOW 0 0\r\n#STAND 9 1 0 0\r\n@MOTION_L 9 0 0 9\r\n\
@@ -75,6 +75,45 @@ fn unit_turns_in_place_before_walking() {
     }
     run(&mut w, 2);
     assert!(px(&w, id).0 < 1000);
+}
+
+/// A soldier walking freely out of a building reserves no cell. Pushed aside by a comrade, or
+/// swapping places with one, he must not leave a taken cell behind where nobody stands: it
+/// would block the way for the rest of the game.
+#[test]
+fn pushing_a_freely_walking_unit_leaves_no_cell_taken() {
+    // Stand time below and above the 20 ticks from which on the two swap places.
+    for stood in [0, 100] {
+        // A lane one cell wide, so that the comrade cannot walk around him.
+        let mut map = MapGrid::open(1);
+        map.land.set_rect(50, 40, 60, 22);
+        map.land.set_rect(50, 63, 60, 22);
+        let (w0, mus, _) = setup();
+        let mut w = World::new(Arc::new(map), w0.catalog.clone(), w0.formations.clone());
+        let mover = w.spawn(mus, 0, Pos::from_pixels(1000, 1000), 0);
+        // Two of them, so that he does not step across.
+        w.spawn(mus, 0, Pos::from_pixels(1050, 1000), 0);
+        w.spawn(mus, 0, Pos::from_pixels(1066, 1000), 0);
+        w.step(&[Command::Move { player: 0, units: vec![mover], x: 1500, y: 1000 }]);
+        let free = w.spawn(mus, 0, Pos::from_pixels(1066, 1000), 0);
+        let u = &mut w.units[free.0 as usize];
+        u.unlimited = true;
+        u.stand_time = stood;
+        u.orders = vec![Order::ClearUnlimited, Order::SendTo { cell: (45, 62), prio: 16 }];
+        for tick in 0..200 {
+            if tick < 30 {
+                // Facing away from where he goes: he stays on the spot until he is pushed.
+                w.units[free.0 as usize].dir = 0;
+            }
+            w.step(&[]);
+            let want = w.reserved();
+            for (x, y) in (50..110).flat_map(|x| (50..75).map(move |y| (x, y))) {
+                let taken = w.occupancy.check_pt(x, y);
+                assert!(!taken || want.check_pt(x, y), "({x},{y}) taken by nobody at tick {tick}, stood {stood}");
+            }
+        }
+        assert!(!w.unit(free).unwrap().unlimited);
+    }
 }
 
 #[test]

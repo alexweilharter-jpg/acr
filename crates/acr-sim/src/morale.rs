@@ -340,7 +340,9 @@ pub fn start_panic(w: &mut World, i: usize) {
 /// also counts his own side's living units like enemies and every shell fire like a
 /// garrisoned building, so he runs away from his comrades and the flames. Not in the
 /// original.
-fn danger(w: &World, tx: i32, ty: i32, mask: u8, burning: Option<usize>) -> i32 {
+///
+/// `forts` are [`hostile_forts`] of `mask`, the same for every spot a panicking man looks at.
+fn danger(w: &World, tx: i32, ty: i32, mask: u8, forts: &[(i32, i32)], burning: Option<usize>) -> i32 {
     let (cx, cy) = (tx >> 3, ty >> 3);
     let mut sum = 0;
     for r in 0..=6 {
@@ -359,13 +361,21 @@ fn danger(w: &World, tx: i32, ty: i32, mask: u8, burning: Option<usize>) -> i32 
             sum += 20000 / (norma(tx - (f.x >> 4), ty - (f.y >> 4)) + 50);
         }
     }
-    for e in w.units.iter().filter(|e| e.building && e.living() && !e.inside.is_empty() && e.nmask & mask == 0) {
-        let (ex, ey) = (e.pos.x >> 8, e.pos.y >> 8);
+    for &(ex, ey) in forts {
         if ((ex >> 3) - cx).pow(2) + ((ey >> 3) - cy).pow(2) < 49 {
             sum += 20000 / (norma(tx - ex, ty - ey) + 50);
         }
     }
     sum
+}
+
+/// The living enemy buildings with a garrison, in 16 px units.
+fn hostile_forts(w: &World, mask: u8) -> Vec<(i32, i32)> {
+    w.units
+        .iter()
+        .filter(|e| e.building && e.living() && !e.inside.is_empty() && e.nmask & mask == 0)
+        .map(|e| (e.pos.x >> 8, e.pos.y >> 8))
+        .collect()
 }
 
 /// `PanicLink` (0x600720), while the panic order is on top: each call starts a flight leg of
@@ -431,13 +441,14 @@ pub fn panic_link(w: &mut World, i: usize) {
     }
     let (x, y) = w.units[i].cell;
     let mask = w.units[i].nmask;
+    let forts = hostile_forts(w, mask);
     let (mut best, mut max_d, mut target) = (1_000_000, 0, None);
     for &(a, b) in ring(4) {
         let (tx, ty) = (x + 2 * a, y + 2 * b);
         if w.map.land.check_bar(tx - 1, ty - 1, 3, 3) {
             continue;
         }
-        let d = danger(w, tx, ty, mask, burning);
+        let d = danger(w, tx, ty, mask, &forts, burning);
         // A burning man runs more erratically: a wider random term (the same draw).
         let v = d + (w.random.rando() & if burning.is_some() { 0x3f } else { 7 });
         if v < best {

@@ -238,6 +238,7 @@ fn mission_run(dir: &Path, what: &str, rest: &[&str]) -> Result<()> {
         if tick % 1000 == 0 {
             print_counts(&format!("tick {tick}"), &world);
             println!("  state {:016x}", world.state_hash());
+            print_reserved(&world);
             if units {
                 print_jobs(&world);
             }
@@ -404,6 +405,23 @@ fn print_counts(label: &str, world: &World) {
         }
     }
     println!("  {label}: {}", parts.join("  "));
+}
+
+/// Cells of the occupancy grid no unit stands on (they block the way for good), and cells
+/// units stand on without having them.
+fn print_reserved(world: &acr_sim::World) {
+    let want = world.reserved();
+    let (mut orphaned, mut missing) = (0, 0);
+    for y in 0..want.height {
+        for x in 0..want.width {
+            match (world.occupancy.check_pt(x, y), want.check_pt(x, y)) {
+                (true, false) => orphaned += 1,
+                (false, true) => missing += 1,
+                _ => {}
+            }
+        }
+    }
+    println!("  reserved cells: {orphaned} without a unit, {missing} missing");
 }
 
 /// What each player's peasants are doing (`--units`, every 1000 ticks).

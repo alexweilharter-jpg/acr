@@ -371,6 +371,9 @@ pub fn process_unit(world: &mut World, i: usize) {
 /// cell (off a ship) first walks to the nearest free spot on land.
 fn clear_unlimited_link(u: &mut Unit, land: &LockMap, occupancy: &mut LockMap) {
     if u.stand_time < 5 && u.orders.len() == 1 {
+        // The finished leg left no destination (`DestX = -1`): with one he would circle
+        // around it and never have stood long enough.
+        u.dest = None;
     } else if land.check_bar(u.cell.0 - 1, u.cell.1 - 1, 3, 3)
         && let Some((x, y)) = crate::ship::find_near_empty(land, u.cell.0, u.cell.1)
     {
@@ -814,6 +817,14 @@ fn remove_fools(world: &mut World, mover_idx: usize, cell: (i32, i32)) {
                 std::mem::swap(&mut p.pos, &mut q.pos);
                 std::mem::swap(&mut p.cell, &mut q.cell);
                 std::mem::swap(&mut p.dir, &mut q.dir);
+                // ACR: the original leaves the mover's old cell taken when the other one
+                // walks freely (it reserves nothing), and nobody ever frees it.
+                let o = &world.units[j];
+                if o.unlimited {
+                    world.occupancy.clr_bar(o.cell.0, o.cell.1, lx);
+                    let m = &world.units[mover_idx];
+                    world.occupancy.set_bar(m.cell.0, m.cell.1, lx);
+                }
             }
             return;
         }
@@ -843,8 +854,12 @@ fn remove_fools(world: &mut World, mover_idx: usize, cell: (i32, i32)) {
                 }
             }
         }
-        let (cx, cy) = world.units[j].cell;
-        world.occupancy.set_bar(cx, cy, ol);
+        // One that walks freely reserves nothing (0x514a0b, 0x514a5d): its cell would stay
+        // taken after it has walked on.
+        if !world.units[j].unlimited {
+            let (cx, cy) = world.units[j].cell;
+            world.occupancy.set_bar(cx, cy, ol);
+        }
     }
 }
 
