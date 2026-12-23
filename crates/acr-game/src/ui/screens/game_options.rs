@@ -121,6 +121,13 @@ const BATTLE: &[Row] = &[
         get: |s| on_off(s.center_top_bar),
         set: |s, i| s.center_top_bar = i == 1,
     }),
+    Row::Choice(Choice {
+        // `smooth_motion`: how the sprites move between the simulation's ticks.
+        label: b"Bewegung",
+        lines: &[b"Flie\xdfend", b"Stufig (Original)"],
+        get: |s| on_off(!s.smooth_motion),
+        set: |s, i| s.smooth_motion = i == 0,
+    }),
 ];
 
 /// Page 3: the 3D graphics, one row per [`ROW_Y`].
@@ -616,7 +623,7 @@ mod tests {
         );
         assert_eq!(
             labels(BATTLE),
-            [&b"Blutdarstellung"[..], b"Verwesung", b"Liegezeit", b"Schlachtfeldspuren", b"Leiste mittig"]
+            [&b"Blutdarstellung"[..], b"Verwesung", b"Liegezeit", b"Schlachtfeldspuren", b"Leiste mittig", b"Bewegung"]
         );
         let mut s = Settings::default();
         for row in RULES.iter().chain(RULES_MORE) {

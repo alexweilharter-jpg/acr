@@ -784,6 +784,14 @@ A finished building with `TORG` shows the market in the command grid instead of 
 - Map ids are looked up through the nations' `[MEMBERS]` (`MapObjects::set_names`, from the
   catalog): `SpnCoa`, `SpnIro` and `SpnStn` are defined by `SPNRUDCO.MD`, `SPNRUDIR.MD`
   and `SPNRUDST.MD`; by the id's own name they had no picture, icon or definition.
+- <a id="smooth-motion-acr"></a>**Smooth motion (ACR).** The original draws a unit where the
+  simulation has it, so it steps ten times a second. With `smooth_motion=on` (the default,
+  `ingame/smooth.rs`) a unit's sprite, its brackets, life bar and click box stand on the way from
+  its place before the last tick to its present one (at most one tick behind), and rounds,
+  smoke and other effects run ahead along their velocity, as the 3D rounds do. A step over 64
+  pixels is no walk and is not smoothed; while a message holds the scripts everything stands
+  where it arrived. The animation frames still change once per tick. Render only: the
+  simulation, its hash and the savegames do not know it.
 - Only objects near the view are looked up each frame: `InGame::drawn_rect` grows the view by
   `SPRITE_REACH` (800 original pixels; the largest picture of the Fight Back data reaches 659
   from its ground point), and `draw_order` drops what does not meet the output by the frame's box
@@ -1081,6 +1089,7 @@ writes are in
 | 2 | | Liegezeit | 1 … 60 Minuten | `corpse_minutes` |
 | 2 | | Schlachtfeldspuren | Verblassen / Bleiben (ganze Schlacht) | `battlefield_marks` |
 | 2 | Anzeige | Leiste mittig | Aus (Original) / An: Leiste mittig | `center_top_bar` (not a rule: centres the top bar on wide screens, see [Options](#options-0x5c9740)) |
+| 2 | | Bewegung | Fließend / Stufig (Original) | `smooth_motion` (not a rule: how sprites move between the ticks, see [Smooth motion](#smooth-motion-acr)) |
 | 3 | 3D-Grafik | 3D-Modelle | Aus (Original) / Einheiten / Einheiten und Gebäude | `models` |
 | 3 | Darstellung | Kamera | Fest (Original) / Frei | `camera` |
 | 3 | | Schatten, Details | An / Schatten aus / Detailstufen aus / Beide aus | `shadows`, `lod` (one box, so the landscape group has room for the weather) |

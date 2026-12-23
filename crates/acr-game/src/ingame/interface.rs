@@ -392,6 +392,7 @@ impl InGame {
         self.apply_controls(settings);
         self.three_d.apply(settings);
         self.interface.aim_guides = settings.aim_guides;
+        self.smooth.on = settings.smooth_motion;
         self.editor_window = settings.editor_window;
         self.interface.hud.center_top_bar = settings.center_top_bar;
         self.interface.hud.hud_scale = settings.hud_scale;
@@ -2258,10 +2259,10 @@ impl InGame {
             }
             let kind = world.catalog.get(u.kind);
             let [dx, dy, w, h] = self.type_box(world, u.kind);
-            // A model is drawn where its body walks between the sim's ticks: the marks follow it.
-            let [ox, oy] = self.three_d.drawn_offset(u.id);
-            let x0 = x + ox - w / 2 + dx;
-            let y0 = ((y + oy) >> 1) - h + dy - terrain.height_at(x, y);
+            // Bodies are drawn between the sim's ticks: the marks follow them.
+            let (x, y) = self.drawn_pos(world, u);
+            let x0 = x - w / 2 + dx;
+            let y0 = (y >> 1) - h + dy - terrain.height_at(x, y);
             let (x1, y1) = (x0 + w - 1, y0 + h - 1);
             // Soldiers of a formed formation get no brackets of their own (0x4bae50).
             let in_formation = u.brigade.is_some() && !kind.officer;
@@ -2481,7 +2482,7 @@ impl InGame {
                     out.push(Draw::line(c, at(sx, sy - 2), at(sx, sy + 2)));
                     out.push(Draw::line(c, at(sx - 2, sy), at(sx + 2, sy)));
                 }
-                let (x, y) = (u.pos.x >> 4, u.pos.y >> 4);
+                let (x, y) = self.drawn_pos(world, u);
                 out.push(Draw::line(c, at(x - 12, y), at(x, y - 12)));
                 out.push(Draw::line(c, at(x - 12, y), at(x, y + 12)));
                 out.push(Draw::line(c, at(x + 12, y), at(x, y - 12)));
@@ -2632,7 +2633,7 @@ impl InGame {
     pub(super) fn unit_box(&self, u: &Unit) -> (i32, i32, i32, i32) {
         let (Some(world), Some(terrain)) = (&self.world, &self.terrain) else { return (0, 0, 0, 0) };
         let [dx, dy, w, h] = self.type_box(world, u.kind);
-        let (x, y) = (u.pos.x >> 4, u.pos.y >> 4);
+        let (x, y) = self.drawn_pos(world, u);
         if self.three_d.orbit().is_some() {
             // The free camera: the box stands at the projected ground point.
             let [sx, sy] = self.screen_of(u);

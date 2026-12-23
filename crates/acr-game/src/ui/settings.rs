@@ -128,6 +128,10 @@ pub struct Settings {
     /// guides on the ground (`ingame/gun_marks.rs`), switched by their command icon
     /// "Zielhilfe" in a game, which writes it back here (docs/ui.md "Gun marks").
     pub aim_guides: bool,
+    /// ACR: `smooth_motion=on|off` (on by default): units and rounds are drawn on their way
+    /// between the simulation's ten ticks a second (`ingame/smooth.rs`); off, they step from
+    /// tick to tick as in the original. Render only: not in the rules or the savegames.
+    pub smooth_motion: bool,
     /// ACR: `center_top_bar=on|off` (off by default): on a screen wider than 1024 the
     /// resource bar and the "M" plaque sit centred instead of at the right edge, where the
     /// original anchors them (docs/ui.md). A UI setting: not in the rules or the savegames.
@@ -351,6 +355,7 @@ impl Default for Settings {
             ground_detailed: true,
             marks_keep: false,
             aim_guides: true,
+            smooth_motion: true,
             center_top_bar: false,
             top_bar: None,
             hud_scale: None,
@@ -445,7 +450,7 @@ impl Settings {
             "sound_volume={}\nmusic_volume={}\nmusic_mode={}\ngame_mode={}\nscroll_speed={}\nframe_time={}\n\
              resolution={}\nrecord={}\nrecord_file={hex}\ncontrols={controls}\nedge_scroll={}\n\
              models={models}\ncamera={camera}\ngore={gore}\ncorpse_minutes={}\ncorpse_decay={}\nhit_locations={}\nbody_spacing={}\nmortars={}\ncorpse_piles={}\ncannon_fire={}\nformation_attack={}\nanimal_give_up={}\ndart_fire={}\naimed_fire={}\nshadows={}\nlod={}\nmaterial_detail={}\nwind={}\nmap_models={}\nwater={}\n\
-             ground={}\nground_cover={}\nbattlefield_marks={}\nweather={}\nsea_state={}\naim_guides={}\ncenter_top_bar={}\n{top_bar}{hud_scale}{native_ui}graphics={}\nframe_cap={}\n{}{}{}{}{}{}",
+             ground={}\nground_cover={}\nbattlefield_marks={}\nweather={}\nsea_state={}\naim_guides={}\nsmooth_motion={}\ncenter_top_bar={}\n{top_bar}{hud_scale}{native_ui}graphics={}\nframe_cap={}\n{}{}{}{}{}{}",
             self.sound_volume,
             self.music_volume,
             self.music_mode,
@@ -478,6 +483,7 @@ impl Settings {
             self.weather.name(),
             self.sea_state.name(),
             if self.aim_guides { "on" } else { "off" },
+            if self.smooth_motion { "on" } else { "off" },
             if self.center_top_bar { "on" } else { "off" },
             self.graphics.name(),
             self.frame_cap.name(),
@@ -588,6 +594,7 @@ impl Settings {
                 "ground_cover" => s.ground_cover = value != "off",
                 "battlefield_marks" => s.marks_keep = value == "keep",
                 "aim_guides" => s.aim_guides = value != "off",
+                "smooth_motion" => s.smooth_motion = value != "off",
                 "center_top_bar" => s.center_top_bar = value == "on",
                 "top_bar" => s.top_bar = TopBar::parse(value),
                 "native_ui" => {
@@ -704,6 +711,7 @@ mod tests {
             aimed_fire: true,
             marks_keep: true,
             aim_guides: false,
+            smooth_motion: false,
             center_top_bar: true,
             top_bar: Some(TopBar::Touch),
             hud_scale: Some(1.8),

@@ -56,6 +56,7 @@ mod ruin_view;
 mod save;
 mod seep;
 mod shouts;
+mod smooth;
 mod splatter;
 mod strike_view;
 mod tears;
@@ -95,6 +96,8 @@ pub struct InGame {
     sim_assets: SimAssets,
     world: Option<World>,
     clock: FixedClock,
+    /// Where units and rounds are drawn between two ticks.
+    smooth: smooth::Smooth,
     /// Commands for the next tick.
     commands: Vec<Command>,
     selected: Vec<EntityId>,
@@ -193,6 +196,7 @@ impl InGame {
             sim_assets: SimAssets::default(),
             world: None,
             clock: FixedClock::new(ORIGINAL_TICKS_PER_SECOND, 4),
+            smooth: Default::default(),
             commands: Vec::new(),
             selected: Vec::new(),
             blink_clock: web_time::Instant::now(),
@@ -803,12 +807,14 @@ impl InGame {
             && let Some(world) = &mut self.world
         {
             let mut ticks = if paused { 0 } else { self.clock.advance((f64::from(seconds) * 1e9) as u64) };
+            let mut held = false;
             let mut weapon_sounds = Vec::new();
             let mut born = Vec::new();
             for t in 0..ticks {
                 // The scripts run before each step; a page, a question or the end of the game
                 // stops the simulation like the original's modal dialogs.
                 let Some(orders) = self.mission.before_step(world) else {
+                    held = true;
                     ticks = t;
                     break;
                 };
@@ -820,6 +826,7 @@ impl InGame {
                 if let Some(e) = &mut self.editor {
                     commands.extend(e.before_step(world));
                 }
+                self.smooth.before_step(world);
                 world.step(&commands);
                 let _after = acr_sim::prof::Scope::new("game.after_tick");
                 weapon_sounds.append(&mut world.sounds);
@@ -856,6 +863,7 @@ impl InGame {
                     self.ground_marks.get_or_insert_with(Default::default).tick(world);
                 }
             }
+            self.smooth.frame(self.clock.alpha(), held);
             acr_sim::prof::add("ticks", u64::from(ticks));
             self.requests.borrow_mut().extend(self.mission.take_requests());
             self.update_diplomacy(f64::from(seconds));
@@ -1083,6 +1091,17 @@ impl InGame {
         }
     }
 
+    /// The ground point (world pixels) `u` is drawn at: between the simulation's ticks on its
+    /// way (`smooth.rs`), a model where its body walks.
+    pub(super) fn drawn_pos(&self, world: &World, u: &acr_sim::Unit) -> (i32, i32) {
+        if self.three_d.shows(u.id) {
+            let [ox, oy] = self.three_d.drawn_offset(u.id);
+            return ((u.pos.x >> 4) + ox, (u.pos.y >> 4) + oy);
+        }
+        let (x, y) = self.smooth.unit(world, u);
+        (x >> 4, y >> 4)
+    }
+
     /// The part of the world whose objects may show: `[x0, y0, x1, y1]` in the flat projection
     /// (`x`, `y / 2` − height), the view grown by `reach`. The free camera sees any part.
     pub(super) fn drawn_rect(&self, window: [f32; 2], reach: i32) -> [i32; 4] {
@@ -1135,7 +1154,7 @@ impl InGame {
         effects::field_sprites(world, &self.objects, self.three_d.active(), &near, &mut out);
         // Units inside buildings are not drawn (`Hidden`).
         for u in world.units.iter().filter(|u| u.alive && u.inside_of.is_none() && !self.three_d.shows(u.id)) {
-            let (x, y) = (u.pos.x >> 4, u.pos.y >> 4);
+            let (x, y) = self.drawn_pos(world, u);
             let h = terrain.height_at(x, y);
             if !near(x, (y >> 1) - h) {
                 continue;
@@ -1180,7 +1199,15 @@ impl InGame {
             }
         }
         let veiled = |p: &acr_sim::projectile::Projectile| self.three_d.veils(world, p);
-        effects::projectile_sprites(world, &self.objects, self.three_d.draws_rounds(), yaw, &veiled, &mut out);
+        effects::projectile_sprites(
+            world,
+            &self.objects,
+            self.three_d.draws_rounds(),
+            yaw,
+            &veiled,
+            &|p| self.smooth.round(p),
+            &mut out,
+        );
         self.effects.fire_sprites(world, &self.objects, &|id| self.three_d.shows(id), &mut out);
         effects::ground_fire_sprites(world, &self.objects, &mut out);
         out

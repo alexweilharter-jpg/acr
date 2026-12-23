@@ -376,6 +376,7 @@ pub fn projectile_sprites(
     rounds_3d: bool,
     yaw: f32,
     veiled: &dyn Fn(&Projectile) -> bool,
+    at: &dyn Fn(&Projectile) -> (i32, i32, i32),
     out: &mut Vec<SceneSprite>,
 ) {
     let assets = objects.objects();
@@ -392,7 +393,7 @@ pub fn projectile_sprites(
         }
         let (dir, mirrored) = direction(p, anim.directions.max(1) as usize, yaw);
         let Some((frame, (dx, dy))) = assets.effect_look(&wp.anim, p.frame.max(0) as usize, dir) else { continue };
-        let (x, y, z) = (p.pos.0 >> 14, p.pos.1 >> 14, p.pos.2 >> 14);
+        let (x, y, z) = at(p);
         out.push(SceneSprite {
             frame,
             layer: Layer::Sorted,
